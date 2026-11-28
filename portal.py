@@ -2473,8 +2473,9 @@ def watchdog_loop():
             rotate_logs_if_needed()
             check_user_quotas_for_alerts()
 
-            vpn_proc_alive = tunnel_state.get("vpn_process") and tunnel_state["vpn_process"].poll() is None
-            sub_proc_alive = tunnel_state.get("sub_process") and tunnel_state["sub_process"].poll() is None
+            existing_cf = get_running_cloudflared_ports()
+            vpn_proc_alive = (tunnel_state.get("vpn_process") and tunnel_state["vpn_process"].poll() is None) or (VPN_PORT in existing_cf)
+            sub_proc_alive = (tunnel_state.get("sub_process") and tunnel_state["sub_process"].poll() is None) or (PORTAL_PORT in existing_cf)
 
             tunnel_state["last_watchdog_check"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             if vpn_proc_alive and sub_proc_alive:
