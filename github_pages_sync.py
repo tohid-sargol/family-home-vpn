@@ -114,6 +114,18 @@ REDIRECT_HTML_TEMPLATE = """<!DOCTYPE html>
     <h1>در حال انتقال امن به سامانه...</h1>
     <p>اتصال مستقیم به پورتال ابری و سرور فیلترشکن خانواده برقرار شد. تا لحظاتی دیگر منتقل می‌شوید.</p>
     <a id="btnFallback" class="btn" href="__ACTIVE_PORTAL_URL__">ورود مستقیم به سامانه (Enter)</a>
+    <script>
+      try {
+        var aUrl = "__ACTIVE_PORTAL_URL__".replace(/\\/+$/, "");
+        var p = window.location.pathname.replace(/^\\/family-home-vpn\\/?/, "/");
+        if (!p.startsWith("/")) p = "/" + p;
+        var tUrl = (p === "/" || p === "")
+          ? (aUrl + window.location.search + window.location.hash)
+          : (aUrl + p + window.location.search + window.location.hash);
+        var b = document.getElementById("btnFallback");
+        if (b) b.href = tUrl;
+      } catch(e) {}
+    </script>
     <div class="en-sub">Securely redirecting to Family Home VPN Portal...</div>
   </div>
 </body>

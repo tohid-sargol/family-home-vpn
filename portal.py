@@ -76,6 +76,9 @@ PORTAL_PORT = int(os.environ.get("PORTAL_PORT") or portal_config.get("PORTAL_POR
 XUI_PORT = int(os.environ.get("XUI_PORT") or portal_config.get("XUI_PORT") or 2053)
 VPN_PORT = int(os.environ.get("VPN_PORT") or portal_config.get("VPN_PORT") or 10000)
 
+GH_PAGES_BASE_URL = (os.environ.get("GH_PAGES_BASE_URL") or "https://tohid-sargol.github.io/family-home-vpn").rstrip("/")
+ADMIN_TELEGRAM_CHAT_ID = "44573276"
+
 API_TOKEN = os.environ.get("XUI_API_TOKEN") or portal_config.get("XUI_API_TOKEN") or "hUNP2ShXYRwWigG7zvKFoAwC7edTVAAv9hBuh93FMyJdY0zt"
 XUI_BASE = f"http://127.0.0.1:{XUI_PORT}"
 
@@ -934,25 +937,29 @@ def send_admin_portal_startup_alert(portal_url: str, force: bool = False):
             online_count = sum(1 for c in clients_info.get("clients", []) if c.get("is_online"))
             total_bw = clients_info.get("total_used_str", "0 B")
 
-            admin_url = f"https://{clean_host}/admin"
-            public_url = f"https://{clean_host}/?invite={invite_code}"
+            admin_url = f"{GH_PAGES_BASE_URL}/admin"
+            direct_admin_url = f"https://{clean_host}/admin"
+            public_url = f"{GH_PAGES_BASE_URL}/?invite={invite_code}"
+            direct_portal_url = f"https://{clean_host}"
 
             msg = (
                 "🚀 <b>سامانه فیلترشکن خانواده فعال شد!</b>\n\n"
                 f"🔐 <b>ورود به پنل مدیریت (ادمین):</b>\n"
-                f"<a href=\"{admin_url}\">{admin_url}</a>\n\n"
+                f"<a href=\"{admin_url}\">{admin_url}</a>\n"
+                f"<i>(لینک مستقیم موقت: <a href=\"{direct_admin_url}\">{direct_admin_url}</a>)</i>\n\n"
                 "👤 <b>نام کاربری:</b> <code>admin</code> یا <code>Tohid</code>\n"
                 "🔑 <b>رمز عبور:</b> <code>75547554</code>\n"
                 f"🎫 <b>کد دعوت اختصاصی:</b> <code>{invite_code}</code>\n\n"
-                f"🌐 <b>آدرس عمومی پورتال:</b>\n"
-                f"{public_url}\n\n"
+                f"🌐 <b>لینک دعوت دائمی اعضای خانواده:</b>\n"
+                f"<code>{public_url}</code>\n\n"
                 "🛡️ <b>وضعیت اتصال و شبکه:</b>\n"
                 f"• سرور تونل VLESS: <code>{vpn_host}</code>\n"
                 f"• آی‌پی تمیز کلودفلر: <code>{best_ip}</code> (پینگ: {lat} ms)\n"
                 f"• اعضای خانواده: <b>{total_members} نفر</b> (🟢 {online_count} آنلاین)\n"
                 f"• حجم کل مصرف‌شده: <b>{total_bw}</b>\n\n"
                 "🤖 <b>دستورات سریع ربات تلگرام:</b>\n"
-                "/admin - دریافت لینک مدیریت جدید\n"
+                "/newuser &lt;نام&gt; - ساخت کاربر جدید و دریافت لینک دائمی\n"
+                "/admin - دریافت لینک مدیریت و کد دعوت\n"
                 "/status - وضعیت سلامت تونل و سیستم\n"
                 "/users - لیست مصرف کاربران خانواده\n"
                 "/scan - اسکن و انتخاب سریع‌ترین آی‌پی کلودفلر"
@@ -963,9 +970,6 @@ def send_admin_portal_startup_alert(portal_url: str, force: bool = False):
             print(f"[Admin Startup Alert Error] {e}")
 
     threading.Thread(target=_worker, daemon=True).start()
-
-ADMIN_TELEGRAM_CHAT_ID = "44573276"
-GH_PAGES_BASE_URL = "https://tohid-sargol.github.io/family-home-vpn/"
 
 def provision_telegram_new_user(name: str) -> tuple[bool, str, Optional[dict]]:
     name_clean = name.strip()
@@ -1024,13 +1028,14 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
             "👋 <b>سلام آقا توحید! به ربات مدیریت هوشمند فیلترشکن خانواده خوش آمدید.</b>\n\n"
             "⚙️ <b>دستورات کنترلی و مانیتورینگ ربات:</b>\n\n"
             "➕ <code>/newuser &lt;نام&gt;</code> - ساخت کاربر جدید و دریافت فوری لینک دائمی\n"
+            "🎫 <code>/invite</code> - دریافت لینک دعوت دائمی اعضای خانواده\n"
             "🧪 <code>/test</code> یا <code>/check</code> - تست زنده تونل‌ها و بررسی قطعی احتمالی\n"
             "🔄 <code>/heal</code> یا <code>/restart</code> - راه‌اندازی مجدد تونل‌ها و سینک گیت‌هاب\n"
             "📊 /status - بررسی گزارش لحظه‌ای پورتال، تونل VLESS و مصرف\n"
             "👥 /users - وضعیت آنلاین بودن و مصرف تک‌تک اعضا\n"
             "🔗 /admin یا /link - دریافت مشخصات و لینک ورود به پنل ادمین\n"
             "⚡ /scan - اسکن بهترین آی‌پی تمیز Anycast کلودفلر\n\n"
-            f"🌐 <b>آدرس دائمی پورتال:</b>\n<code>{GH_PAGES_BASE_URL}</code>"
+            f"🌐 <b>آدرس دائمی پورتال:</b>\n<code>{GH_PAGES_BASE_URL}/</code>"
         )
     elif cmd.startswith("/newuser") or cmd.startswith("کاربر جدید"):
         raw_parts = (text or "").strip().split(maxsplit=1)
@@ -1115,13 +1120,22 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
     elif cmd in ("/admin", "/link", "لینک", "ادمین", "پنل"):
         reply = (
             "🔐 <b>مشخصات و لینک ورود به پنل مدیریت (ادمین):</b>\n\n"
-            f"🔗 <b>لینک ورود مستقیم:</b>\n"
+            f"🌐 <b>لینک دائمی گیت‌هاب (پیشنهادی):</b>\n"
+            f"<a href=\"{GH_PAGES_BASE_URL}/admin\">{GH_PAGES_BASE_URL}/admin</a>\n\n"
+            f"🔗 <b>لینک ورود مستقیم تونل:</b>\n"
             f"<a href=\"{admin_url}\">{admin_url}</a>\n\n"
-            f"🌐 <b>لینک دائمی:</b>\n"
-            f"<a href=\"{GH_PAGES_BASE_URL}admin\">{GH_PAGES_BASE_URL}admin</a>\n\n"
             "👤 <b>نام کاربری:</b> <code>admin</code> یا <code>Tohid</code>\n"
             "🔑 <b>رمز عبور:</b> <code>75547554</code>\n"
-            f"🎫 <b>کد دعوت اعضا:</b> <code>{invite_code}</code>"
+            f"🎫 <b>کد دعوت اعضا:</b> <code>{invite_code}</code>\n\n"
+            f"🔗 <b>لینک دعوت دائمی اعضای خانواده:</b>\n"
+            f"<code>{GH_PAGES_BASE_URL}/?invite={invite_code}</code>"
+        )
+    elif cmd in ("/invite", "دعوت", "کد دعوت", "لینک دعوت"):
+        reply = (
+            "🎫 <b>لینک دعوت اختصاصی اعضای خانواده:</b>\n\n"
+            f"🔗 <b>لینک دائمی ثبت‌نام با کد دعوت {invite_code}:</b>\n"
+            f"<code>{GH_PAGES_BASE_URL}/?invite={invite_code}</code>\n\n"
+            "این لینک را می‌توانید برای هر یک از اعضای خانواده بفرستید تا با وارد کردن نام خود، اشتراک اختصاصی دریافت کنند."
         )
     elif cmd in ("/status", "وضعیت", "استاتوس"):
         portal_host = get_clean_portal_host()
@@ -3265,7 +3279,7 @@ def api_admin_overview(request: Request):
 
     invite_code = get_invite_code()
     portal_host = get_clean_portal_host(request)
-    shareable_invite_url = f"https://{portal_host}/?invite={invite_code}" if portal_host else f"http://127.0.0.1:{PORTAL_PORT}/?invite={invite_code}"
+    shareable_invite_url = f"{GH_PAGES_BASE_URL}/?invite={invite_code}"
     portal_url = f"https://{portal_host}" if portal_host else f"http://127.0.0.1:{PORTAL_PORT}"
     vpn_host = get_clean_vpn_host()
     vpn_url = f"https://{vpn_host}" if vpn_host != "127.0.0.1" else "Connecting..."
@@ -5482,10 +5496,10 @@ ADMIN_PAGE_HTML = """<!DOCTYPE html>
           ? `مجموع ${overviewData.total_users || 0} کاربر خانواده ثبت‌نام شده` 
           : `Total ${overviewData.total_users || 0} family members registered`;
 
-        let publicUrl = overviewData.shareable_invite_url || overviewData.portal_url;
+        let publicUrl = overviewData.shareable_invite_url;
         if (!publicUrl || publicUrl.includes('Pending...') || publicUrl.includes('Connecting...')) {
           const invite = overviewData.invite_code || currentInviteCode || '';
-          publicUrl = `${window.location.origin}/?invite=${invite}`;
+          publicUrl = `https://tohid-sargol.github.io/family-home-vpn/?invite=${invite}`;
         }
         document.getElementById('heroPublicUrl').textContent = publicUrl;
 
@@ -5508,7 +5522,7 @@ ADMIN_PAGE_HTML = """<!DOCTYPE html>
         console.error('Overview error:', e);
         const heroEl = document.getElementById('heroPublicUrl');
         if (heroEl && (heroEl.textContent.includes('اتصال') || heroEl.textContent.includes('Connecting'))) {
-          heroEl.textContent = `${window.location.origin}/?invite=${currentInviteCode || ''}`;
+          heroEl.textContent = `https://tohid-sargol.github.io/family-home-vpn/?invite=${currentInviteCode || ''}`;
         }
       }
     }
@@ -6551,7 +6565,8 @@ def get_admin_page(request: Request):
     opt_state = get_cf_optimizer_state()
     latency = int(opt_state.get("latency_ms", 63) or 63)
     portal_host = get_clean_portal_host(request)
-    public_url = f"https://{portal_host}" if (portal_host and not portal_host.startswith("http")) else (portal_host or f"http://127.0.0.1:{PORTAL_PORT}")
+    invite_code = get_invite_code()
+    perm_invite_url = f"{GH_PAGES_BASE_URL}/?invite={invite_code}"
 
     # Fetch and pre-render users directly into the HTML
     clients_data = get_clients_list_internal(request)
@@ -6559,12 +6574,11 @@ def get_admin_page(request: Request):
     mobile_users_html, table_users_html = render_admin_users_html(clients_list)
     total_users_count = len(clients_list)
     online_count = sum(1 for c in clients_list if c.get("is_online"))
-    invite_code = get_invite_code()
 
     rendered = ADMIN_PAGE_HTML
     rendered = rendered.replace('<span id="heroTunnelIp" class="text-xl sm:text-2xl font-mono font-extrabold text-white select-all">در حال دریافت...</span>', f'<span id="heroTunnelIp" class="text-xl sm:text-2xl font-mono font-extrabold text-white select-all">{active_edge_ip}</span>')
     rendered = rendered.replace('<span id="heroTunnelLatency" class="text-indigo-300 font-mono text-[11px]">تاخیر: -- ms</span>', f'<span id="heroTunnelLatency" class="text-indigo-300 font-mono text-[11px]">تاخیر: {latency} ms</span>')
-    rendered = rendered.replace('در حال اتصال تونل...', public_url)
+    rendered = rendered.replace('در حال اتصال تونل...', perm_invite_url)
 
     # Server-side pre-render metrics
     rendered = rendered.replace('<span id="heroOnlineCount" class="text-3xl font-extrabold text-white">0</span>', f'<span id="heroOnlineCount" class="text-3xl font-extrabold text-white">{online_count}</span>')
