@@ -2775,23 +2775,6 @@ def get_session(request: Request) -> Optional[dict]:
         except Exception:
             pass
 
-    # Auto-admin for Tohid's known IP subnet and localhost
-    client_ip = extract_client_ip(request)
-    if (
-        client_ip in ["127.0.0.1", "::1", "localhost", "testclient"] or
-        client_ip.startswith("2a06:5900:562:9400:")
-    ):
-        return {
-            "user_id": 1,
-            "name": "Admin (Tohid)",
-            "username": "admin",
-            "email": "admin",
-            "role": "admin",
-            "sub_id": "admin-sub",
-            "uuid": "admin-uuid",
-            "expires": time.time() + 86400 * 365
-        }
-
     return None
 
 app = FastAPI(title=PORTAL_TITLE)
@@ -6393,6 +6376,10 @@ HELP_PAGE_HTML = """<!DOCTYPE html>
 
 @app.get("/", response_class=HTMLResponse)
 def get_landing_page(request: Request):
+    # Registration / invite link must always show the public signup page, never redirect to admin!
+    if request.query_params.get("invite") or request.query_params.get("mode") == "register":
+        return HTMLResponse(LANDING_PAGE_HTML)
+
     session = get_session(request)
     if session:
         if session.get("role") == "admin":
@@ -6554,11 +6541,12 @@ def render_admin_users_html(clients_list):
 @app.get("/admin", response_class=HTMLResponse)
 def get_admin_page(request: Request):
     session = get_session(request)
-    if session:
-        record_user_activity(session.get("email", "admin"), request)
-        if session.get("role") == "admin" or session.get("username", "").lower() in ["admin", "tohid"]:
-            record_user_activity("admin", request)
-            record_user_activity("tohid", request)
+    if not session or session.get("role") != "admin":
+        return RedirectResponse("/?mode=login&need=admin", status_code=303)
+
+    record_user_activity(session.get("email", "admin"), request)
+    record_user_activity("admin", request)
+    record_user_activity("tohid", request)
 
     clean_ips = get_active_clean_ips()
     active_edge_ip = clean_ips[0][0] if clean_ips else "162.159.36.1"
