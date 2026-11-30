@@ -755,6 +755,11 @@ def register_family_member(name: str, email: str, password: str, invite_code: st
         f"VPN client provisioned and ready."
     )
 
+    try:
+        trigger_github_pages_sync(force=True)
+    except Exception:
+        pass
+
     user_dict = {
         "id": user_id,
         "name": name_clean,
