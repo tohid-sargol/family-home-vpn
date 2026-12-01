@@ -278,17 +278,20 @@ USER_PAGE_TEMPLATE = """<!DOCTYPE html>
 
     <div class="btn-group">
       <a class="btn btn-hiddify" href="__HIDDIFY_DEEP_LINK__">
-        🚀 افزودن مستقیم به هیدیفای (یک کلیک)
+        🚀 افزودن مستقیم به هیدیفای (Hiddify)
       </a>
-      <button class="btn btn-secondary" onclick="copyText('__PERM_SUB_JSON__', 'لینک سابسکریپشن کپی شد!')">
-        📋 کپی لینک سابسکریپشن دائمی (JSON)
+      <a class="btn btn-secondary" href="__V2RAYNG_DEEP_LINK__" style="background: rgba(16,185,129,0.18); border-color: rgba(16,185,129,0.35); color: #6ee7b7;">
+        ⚡ افزودن مستقیم به ویتوری (v2rayNG / v2rayN)
+      </a>
+      <button class="btn btn-secondary" onclick="copyText('__PERM_SUB_RAW__', 'لینک سابسکریپشن v2rayN / v2rayNG کپی شد!')">
+        📋 کپی لینک v2rayN / v2rayNG (توصیه‌شده)
       </button>
-      <button class="btn btn-secondary" onclick="copyText('__PERM_SUB_RAW__', 'لینک سابسکریپشن VLESS کپی شد!')">
-        📋 کپی لینک سابسکریپشن VLESS (برای v2rayNG)
+      <button class="btn btn-secondary" onclick="copyText('__PERM_SUB_JSON__', 'لینک سابسکریپشن هیدیفای (JSON) کپی شد!')">
+        📋 کپی لینک هیدیفای (Sing-Box JSON)
       </button>
     </div>
 
-    <div class="link-box" id="subUrl">__PERM_SUB_JSON__</div>
+    <div class="link-box" id="subUrl" title="v2rayN / v2rayNG / General Subscription">__PERM_SUB_RAW__</div>
 
     <div class="features">
       <li>✨ <b>لینک دائمی و بدون قطعی:</b> با تغییر خودکار آدرس سرورها، اتصال شما قطع نمی‌شود.</li>
@@ -479,7 +482,7 @@ def sync_github_pages(active_portal_url: Optional[str] = None, active_vpn_host: 
                 f.write(sb_json_str)
             files_to_index.append((p_sb_alias, f"sub/json/{sub_id}.json"))
 
-            # B. Base64 VLESS text (as .txt and as raw file under vless/{sub_id})
+            # B. Base64 VLESS text (publish both .txt and extensionless sub/{sub_id} for universal v2rayN/v2rayNG/Hiddify support)
             vless_uris = build_vless(uuid, name, v_host)
             joined_vless = "\n".join(vless_uris)
             b64_vless = base64.b64encode(joined_vless.encode("utf-8")).decode("utf-8")
@@ -489,12 +492,18 @@ def sync_github_pages(active_portal_url: Optional[str] = None, active_vpn_host: 
                 f.write(b64_vless)
             files_to_index.append((p_vless_txt, f"sub/{sub_id}.txt"))
 
+            p_vless_raw = os.path.join(sub_dir, f"{sub_id}")
+            with open(p_vless_raw, "w", encoding="utf-8") as f:
+                f.write(b64_vless)
+            files_to_index.append((p_vless_raw, f"sub/{sub_id}"))
+
             # C. Dedicated User Landing Page under user/{sub_id}/index.html
             u_dir = os.path.join(temp_dir, "user", sub_id)
             os.makedirs(u_dir, exist_ok=True)
             perm_json_url = f"{GH_PAGES_BASE}/sub/{sub_id}.json"
             perm_raw_url = f"{GH_PAGES_BASE}/sub/{sub_id}.txt"
             hiddify_deep = f"hiddify://install-sub?url={quote(perm_json_url)}&name={quote('FamilyVPN-' + name)}"
+            v2rayng_deep = f"v2rayng://install-sub?url={quote(perm_raw_url)}&name={quote('FamilyVPN-' + name)}"
 
             u_page_html = (
                 USER_PAGE_TEMPLATE
@@ -502,6 +511,7 @@ def sync_github_pages(active_portal_url: Optional[str] = None, active_vpn_host: 
                 .replace("__PERM_SUB_JSON__", perm_json_url)
                 .replace("__PERM_SUB_RAW__", perm_raw_url)
                 .replace("__HIDDIFY_DEEP_LINK__", hiddify_deep)
+                .replace("__V2RAYNG_DEEP_LINK__", v2rayng_deep)
                 .replace("__ACTIVE_PORTAL_URL__", p_url)
             )
             p_u_page = os.path.join(u_dir, "index.html")

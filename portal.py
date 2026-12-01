@@ -450,6 +450,42 @@ def test_single_cf_ip(ip: str, sni: str, timeout: float = 2.5) -> tuple[str, Opt
     except Exception:
         return ip, None
 
+def _select_diverse_top_5_ips(responsive: List[tuple[str, float]]) -> List[tuple[str, float]]:
+    """Select up to 5 responsive IPs spanning distinct /16 Cloudflare prefixes, prioritizing non-162.159 ranges for Iran ISP compatibility."""
+    preferred = [(ip, lat) for ip, lat in responsive if not ip.startswith("162.159.")]
+    secondary = [(ip, lat) for ip, lat in responsive if ip.startswith("162.159.")]
+
+    selected: List[tuple[str, float]] = []
+    seen_prefixes = set()
+
+    # Pass 1: 1 fastest IP per distinct /16 prefix from preferred ranges (104.18, 104.21, 104.26, 104.19, 172.67)
+    for ip, lat in preferred:
+        prefix = ".".join(ip.split(".")[:2])
+        if prefix not in seen_prefixes:
+            selected.append((ip, lat))
+            seen_prefixes.add(prefix)
+        if len(selected) >= 5:
+            return selected
+
+    # Pass 2: 1 fastest IP from 162.159 if needed to reach 5
+    for ip, lat in secondary:
+        prefix = ".".join(ip.split(".")[:2])
+        if prefix not in seen_prefixes:
+            selected.append((ip, lat))
+            seen_prefixes.add(prefix)
+        if len(selected) >= 5:
+            return selected
+
+    # Pass 3: fill remaining slots with fastest preferred, then secondary
+    selected_ips = {ip for ip, _ in selected}
+    for ip, lat in preferred + secondary:
+        if ip not in selected_ips:
+            selected.append((ip, lat))
+            selected_ips.add(ip)
+        if len(selected) >= 5:
+            break
+    return selected
+
 def run_cloudflare_ip_scan() -> dict:
     sni = tunnel_state.get("vpn_host") or tunnel_state.get("portal_host") or "trycloudflare.com"
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
@@ -469,7 +505,10 @@ def run_cloudflare_ip_scan() -> dict:
             "top_5": [ip for ip, _ in DEFAULT_CLEAN_IPS]
         }
 
-    top_5 = responsive[:5]
+    prev_state = get_cf_optimizer_state()
+    prev_top_5 = prev_state.get("top_5_ips", [])
+
+    top_5 = _select_diverse_top_5_ips(responsive)
     best_ip, best_lat = top_5[0]
     top_5_ips = [ip for ip, _ in top_5]
 
@@ -479,6 +518,12 @@ def run_cloudflare_ip_scan() -> dict:
         "last_scan_time": now_str,
         "top_5_ips": top_5_ips
     })
+
+    if top_5_ips != prev_top_5:
+        try:
+            trigger_github_pages_sync(force=True)
+        except Exception:
+            pass
 
     return {
         "success": True,
@@ -2227,10 +2272,11 @@ def sync_xray_policy_and_limits():
             for bw in user_limits.values():
                 known_tiers.add(int(bw))
 
+            cfg_changed = False
             for tier in known_tiers:
                 if tier > 0:
                     rate_kbs = tier * 125 # 10 Mbps = 1250 KB/s
-                    cfg["policy"]["levels"][str(tier)] = {
+                    desired_lvl = {
                         "statsUserUplink": True,
                         "statsUserDownlink": True,
                         "statsUserOnline": True,
@@ -2240,6 +2286,9 @@ def sync_xray_policy_and_limits():
                         "downlinkLimit": rate_kbs,
                         "uplinkLimit": rate_kbs
                     }
+                    if cfg["policy"]["levels"].get(str(tier)) != desired_lvl:
+                        cfg["policy"]["levels"][str(tier)] = desired_lvl
+                        cfg_changed = True
 
             for ib in cfg.get("inbounds", []):
                 if ib.get("port") == VPN_PORT or ib.get("port") == 10000:
@@ -2247,13 +2296,17 @@ def sync_xray_policy_and_limits():
                     for c in clients:
                         c_email = c.get("email", "").lower()
                         c_id = c.get("id", "")
-                        tier = user_limits.get(c_email, user_limits.get(c_id, 10))
-                        c["level"] = int(tier)
+                        tier = int(user_limits.get(c_email, user_limits.get(c_id, 10)))
+                        if c.get("level") != tier:
+                            c["level"] = tier
+                            cfg_changed = True
 
-            with open(xray_cfg_path, "w", encoding="utf-8") as f:
-                json.dump(cfg, f, indent=2)
+            if cfg_changed:
+                with open(xray_cfg_path, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, indent=2)
 
-        # Update x-ui.db
+        # Update x-ui.db only when client levels changed
+        db_changed = False
         xui_db_path = os.path.join(XUI_DIR, "x-ui.db")
         if os.path.exists(xui_db_path):
             try:
@@ -2268,35 +2321,43 @@ def sync_xray_policy_and_limits():
                         for c in ib_settings.get("clients", []):
                             c_email = c.get("email", "").lower()
                             c_id = c.get("id", "")
-                            tier = user_limits.get(c_email, user_limits.get(c_id, 10))
-                            c["level"] = int(tier)
-                        cur_xui.execute("UPDATE inbounds SET settings = ? WHERE id = ?", (json.dumps(ib_settings), ib_id))
-                        conn_xui.commit()
+                            tier = int(user_limits.get(c_email, user_limits.get(c_id, 10)))
+                            if c.get("level") != tier:
+                                c["level"] = tier
+                                db_changed = True
+                        if db_changed:
+                            cur_xui.execute("UPDATE inbounds SET settings = ? WHERE id = ?", (json.dumps(ib_settings), ib_id))
+                            conn_xui.commit()
                 conn_xui.close()
             except Exception as e:
                 print(f"[Traffic Shaping DB Error] {e}")
 
-        # Update via 3x-ui session if active
-        try:
-            s, base_url = get_3xui_auth_session()
-            ib = get_inbound_and_clients(session=s, base_url=base_url)
-            if ib and ib.get("id"):
-                ib_settings = ib.get("settings", {})
-                if isinstance(ib_settings, str):
-                    ib_settings = json.loads(ib_settings)
-                for c in ib_settings.get("clients", []):
-                    c_email = c.get("email", "").lower()
-                    c_id = c.get("id", "")
-                    tier = user_limits.get(c_email, user_limits.get(c_id, 10))
-                    c["level"] = int(tier)
-                ib["settings"] = json.dumps(ib_settings) if isinstance(ib.get("settings"), dict) else json.dumps(ib_settings)
-                if isinstance(ib.get("streamSettings"), dict):
-                    ib["streamSettings"] = json.dumps(ib.get("streamSettings"))
-                if isinstance(ib.get("sniffing"), dict):
-                    ib["sniffing"] = json.dumps(ib.get("sniffing"))
-                s.post(f"{base_url}/panel/api/inbounds/update/{ib['id']}", json=ib, timeout=3)
-        except Exception:
-            pass
+        # Update via 3x-ui session only if client levels actually changed
+        if db_changed:
+            try:
+                s, base_url = get_3xui_auth_session()
+                ib = get_inbound_and_clients(session=s, base_url=base_url)
+                if ib and ib.get("id"):
+                    ib_settings = ib.get("settings", {})
+                    if isinstance(ib_settings, str):
+                        ib_settings = json.loads(ib_settings)
+                    api_changed = False
+                    for c in ib_settings.get("clients", []):
+                        c_email = c.get("email", "").lower()
+                        c_id = c.get("id", "")
+                        tier = int(user_limits.get(c_email, user_limits.get(c_id, 10)))
+                        if c.get("level") != tier:
+                            c["level"] = tier
+                            api_changed = True
+                    if api_changed:
+                        ib["settings"] = json.dumps(ib_settings)
+                        if isinstance(ib.get("streamSettings"), dict):
+                            ib["streamSettings"] = json.dumps(ib.get("streamSettings"))
+                        if isinstance(ib.get("sniffing"), dict):
+                            ib["sniffing"] = json.dumps(ib.get("sniffing"))
+                        s.post(f"{base_url}/panel/api/inbounds/update/{ib['id']}", json=ib, timeout=3)
+            except Exception:
+                pass
     except Exception as e:
         print(f"[Traffic Shaping Error] {e}")
 
@@ -2548,18 +2609,18 @@ def generate_qr_b64(text: str) -> str:
     return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 def build_sub_link(sub_id: str, format_type: str = "smart", request: Optional[Request] = None) -> str:
-    portal_host = get_clean_portal_host(request)
-    base = f"https://{portal_host}" if portal_host else f"http://127.0.0.1:{PORTAL_PORT}"
+    base = GH_PAGES_BASE_URL.rstrip("/")
     if format_type == "json":
-        return f"{base}/sub/json/{sub_id}"
+        return f"{base}/sub/{sub_id}.json"
     elif format_type == "vless":
-        return f"{base}/sub/vless/{sub_id}"
+        return f"{base}/sub/{sub_id}.txt"
     return f"{base}/sub/{sub_id}"
 
 def build_resilient_vless_links(client_uuid: str, client_name: str, vpn_host: str) -> List[str]:
     if not vpn_host:
         vpn_host = "127.0.0.1"
 
+    safe_name = quote(str(client_name or "VPN").strip(), safe="")
     clean_ips = get_active_clean_ips()
     uris = []
 
@@ -2568,12 +2629,12 @@ def build_resilient_vless_links(client_uuid: str, client_name: str, vpn_host: st
         tag_icon = "%E2%9A%A1" if idx == 0 else "%F0%9F%9B%A1%EF%B8%8F"
         tag_desc = "Fastest%20Route" if idx == 0 else quote(label)
         uris.append(
-            f"vless://{client_uuid}@{ip}:443?type=ws&security=tls&path=%2Fvpn-ws&host={vpn_host}&sni={vpn_host}&fp=chrome&alpn=http%2F1.1#{client_name}%20{tag_icon}%20{tag_desc}%20({ip})"
+            f"vless://{client_uuid}@{ip}:443?encryption=none&type=ws&security=tls&path=%2Fvpn-ws&host={vpn_host}&sni={vpn_host}&fp=chrome&alpn=http%2F1.1#{safe_name}%20{tag_icon}%20{tag_desc}%20({ip})"
         )
 
     # 2. Raw TryCloudflare DNS Hostname fallback
     uris.append(
-        f"vless://{client_uuid}@{vpn_host}:443?type=ws&security=tls&path=%2Fvpn-ws&host={vpn_host}&sni={vpn_host}&fp=chrome&alpn=http%2F1.1#{client_name}%20%F0%9F%8C%90%20Direct%20Cloudflare%20DNS"
+        f"vless://{client_uuid}@{vpn_host}:443?encryption=none&type=ws&security=tls&path=%2Fvpn-ws&host={vpn_host}&sni={vpn_host}&fp=chrome&alpn=http%2F1.1#{safe_name}%20%F0%9F%8C%90%20Direct%20Cloudflare%20DNS"
     )
 
     return uris
@@ -2657,16 +2718,8 @@ def build_resilient_singbox_profile(client_uuid: str, client_name: str, vpn_host
                 {
                     "tag": "dns-remote",
                     "address": "https://1.1.1.1/dns-query",
-                    "address_resolver": "dns-iran",
                     "strategy": "ipv4_only",
                     "detour": "proxy"
-                },
-                {
-                    "tag": "dns-iran",
-                    "address": "178.22.122.100",
-                    "address_resolver": "dns-direct",
-                    "strategy": "ipv4_only",
-                    "detour": "direct"
                 },
                 {
                     "tag": "dns-direct",
@@ -2675,9 +2728,9 @@ def build_resilient_singbox_profile(client_uuid: str, client_name: str, vpn_host
                 }
             ],
             "rules": [
-                {"outbound": "any", "server": "dns-iran"},
-                {"domain_suffix": [".ir"], "server": "dns-iran"},
-                {"domain": direct_domains, "server": "dns-iran"}
+                {"outbound": "any", "server": "dns-direct"},
+                {"domain_suffix": [".ir"], "server": "dns-direct"},
+                {"domain": direct_domains, "server": "dns-direct"}
             ],
             "final": "dns-remote",
             "independent_cache": True
