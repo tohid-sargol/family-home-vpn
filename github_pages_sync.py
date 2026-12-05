@@ -297,7 +297,8 @@ USER_PAGE_TEMPLATE = """<!DOCTYPE html>
     <div class="link-box" id="subUrl" title="v2rayN / v2rayNG / General Subscription">__PERM_SUB_RAW__</div>
 
     <div class="features">
-      <li>✨ <b>لینک دائمی و بدون قطعی:</b> با تغییر خودکار آدرس سرورها، اتصال شما قطع نمی‌شود.</li>
+      <li>✨ <b>لینک دائمی و بدون قطعی:</b> با تغییر خودکار آدرس سرورها، اشتراک شما هر ۱ ساعت خودکار همگام‌سازی می‌شود.</li>
+      <li>🔄 <b>تنظیم خودکار در v2rayN / v2rayNG:</b> در تنظیمات اشتراک برنامه، گزینه <b>Auto Update</b> را روی <b>15</b> یا <b>60</b> دقیقه بگذارید تا همیشه بدون نیاز به دخالت دستی آپدیت بماند.</li>
       <li>🛡️ <b>سایت‌های ایرانی (Split-Tunneling):</b> بانک‌ها، اسنپ، دیجی‌کالا و اپ‌های داخلی مستقیم و بدون مصرف حجم باز می‌شوند.</li>
       <li>⚡ <b>ضد فیلترینگ (Anti-DPI):</b> مجهز به ۵ مسیر پاک Anycast کلودفلر و تکه‌تکه‌سازی پکت‌ها (Fragmentation).</li>
     </div>
@@ -499,9 +500,9 @@ def _sync_github_pages_locked(active_portal_url: Optional[str] = None, active_vp
                 f.write(sb_json_str)
             files_to_index.append((p_sb_alias, f"sub/json/{sub_id}.json"))
 
-            # B. Base64 VLESS text (publish both .txt and extensionless sub/{sub_id} for universal v2rayN/v2rayNG/Hiddify support)
+            # B. Base64 VLESS text (publish both .txt and extensionless sub/{sub_id} with 1-hour auto-update metadata)
             vless_uris = build_vless(uuid, name, v_host)
-            joined_vless = "\n".join(vless_uris)
+            joined_vless = "#profile-update-interval: 1\n" + "\n".join(vless_uris)
             b64_vless = base64.b64encode(joined_vless.encode("utf-8")).decode("utf-8")
 
             p_vless_txt = os.path.join(sub_dir, f"{sub_id}.txt")

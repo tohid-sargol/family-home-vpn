@@ -1902,7 +1902,27 @@ def decode_proc_bytes(line_bytes: bytes) -> str:
     return line_bytes.decode("utf-8", errors="replace")
 
 def detect_tunnel_urls_from_logs():
-    """Scans portal.log and setup-diagnostics.log for the latest trycloudflare.com URLs."""
+    """Scans cf-sub.log, cf-vpn.log, portal.log, and setup-diagnostics.log for the latest trycloudflare.com URLs."""
+    cf_sub_log = os.path.join(BASE_DIR, "cf-sub.log")
+    cf_vpn_log = os.path.join(BASE_DIR, "cf-vpn.log")
+    for log_p, is_vpn_log in ((cf_sub_log, False), (cf_vpn_log, True)):
+        if os.path.exists(log_p):
+            try:
+                with open(log_p, "r", encoding="utf-8", errors="ignore") as f:
+                    urls = re.findall(r"https://([a-zA-Z0-9-]+\.trycloudflare\.com)", f.read())
+                if urls:
+                    host = urls[-1]
+                    if is_vpn_log and not tunnel_state.get("vpn_host"):
+                        tunnel_state["vpn_host"] = host
+                        tunnel_state["vpn_url"] = f"https://{host}"
+                    elif (not is_vpn_log) and not tunnel_state.get("portal_host"):
+                        tunnel_state["portal_host"] = host
+                        tunnel_state["portal_url"] = f"https://{host}"
+                        tunnel_state["sub_host"] = host
+                        tunnel_state["sub_url"] = f"https://{host}"
+            except Exception:
+                pass
+
     candidates = [
         os.path.join(BASE_DIR, "portal.log"),
         os.path.join(BASE_DIR, "setup-diagnostics.log"),
@@ -2074,53 +2094,71 @@ def kill_orphan_cloudflared(exclude_pids=None):
     except Exception:
         pass
 
-def stream_reader(proc, name, is_vpn=True):
+def stream_reader(proc, name, is_vpn=True, log_path: Optional[str] = None):
     global cf_tunnel_backoff_until
     try:
-        while True:
-            line_bytes = proc.stderr.readline()
-            if not line_bytes:
-                break
-            line = decode_proc_bytes(line_bytes)
-
-            if "status 429" in line or "quick tunnel provisioning failed" in line:
-                print(f"[TUNNEL] Rate limit (429) detected on {name}. Cooling down for 120s: {line.strip()}")
-                cf_tunnel_backoff_until = time.time() + 120
-                tunnel_state[f"{name}_error"] = "Cloudflare quick tunnel rate limited (HTTP 429). Cooling down."
-
-            m = re.search(r"https://([a-zA-Z0-9-]+\.trycloudflare\.com)", line)
-            if m:
-                host = m.group(1)
-                url = f"https://{host}"
-                tunnel_created_time[name] = time.time()
-                if is_vpn:
-                    old_host = tunnel_state.get("vpn_host")
-                    tunnel_state["vpn_url"] = url
-                    tunnel_state["vpn_host"] = host
-                    tunnel_state.pop("vpn_error", None)
-                    print(f"[TUNNEL] VPN Tunnel Active: {url}")
-                    if old_host and old_host != host:
-                        send_telegram_alert_async(
-                            "✅ <b>تونل سرور وی‌پی‌ان با موفقیت به‌روزرسانی شد!</b>\n\n"
-                            f"🌐 <b>آدرس سرور جدید:</b> <code>{host}</code>\n"
-                            "🔄 تمام لینک‌های دائمی گیت‌هاب پیج اعضای خانواده خودبه‌خود با این آدرس سینک شدند."
-                        )
-                    trigger_github_pages_sync(force=True)
-                else:
-                    old_sub = tunnel_state.get("portal_host")
-                    tunnel_state["sub_url"] = url
-                    tunnel_state["sub_host"] = host
-                    tunnel_state["portal_url"] = url
-                    tunnel_state["portal_host"] = host
-                    tunnel_state.pop("sub_error", None)
-                    print(f"[TUNNEL] Admin Portal & Sub Tunnel Active: {url}")
-                    send_admin_portal_startup_alert(url)
-                    trigger_github_pages_sync(url, force=True)
-
-                tunnel_state["last_sync"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                sync_3xui_with_tunnels()
+        if log_path:
+            # Wait briefly for file creation and tail log lines cleanly without holding a pipe to parent
+            for _ in range(20):
+                if os.path.exists(log_path):
+                    break
+                time.sleep(0.1)
+            with open(log_path, "r", encoding="utf-8", errors="ignore") as lf:
+                while True:
+                    line = lf.readline()
+                    if not line:
+                        if proc and proc.poll() is not None:
+                            break
+                        time.sleep(0.25)
+                        continue
+                    _process_cf_log_line(line, name, is_vpn)
+        else:
+            while True:
+                line_bytes = proc.stderr.readline()
+                if not line_bytes:
+                    break
+                _process_cf_log_line(decode_proc_bytes(line_bytes), name, is_vpn)
     except Exception as e:
         print(f"[Stream Reader Error] {name}: {e}")
+
+def _process_cf_log_line(line: str, name: str, is_vpn: bool):
+    global cf_tunnel_backoff_until
+    if "status 429" in line or "quick tunnel provisioning failed" in line:
+        print(f"[TUNNEL] Rate limit (429) detected on {name}. Cooling down for 120s: {line.strip()}")
+        cf_tunnel_backoff_until = time.time() + 120
+        tunnel_state[f"{name}_error"] = "Cloudflare quick tunnel rate limited (HTTP 429). Cooling down."
+
+    m = re.search(r"https://([a-zA-Z0-9-]+\.trycloudflare\.com)", line)
+    if m:
+        host = m.group(1)
+        url = f"https://{host}"
+        tunnel_created_time[name] = time.time()
+        if is_vpn:
+            old_host = tunnel_state.get("vpn_host")
+            tunnel_state["vpn_url"] = url
+            tunnel_state["vpn_host"] = host
+            tunnel_state.pop("vpn_error", None)
+            print(f"[TUNNEL] VPN Tunnel Active: {url}")
+            if old_host and old_host != host:
+                send_telegram_alert_async(
+                    "✅ <b>تونل سرور وی‌پی‌ان با موفقیت به‌روزرسانی شد!</b>\n\n"
+                    f"🌐 <b>آدرس سرور جدید:</b> <code>{host}</code>\n"
+                    "🔄 تمام لینک‌های دائمی گیت‌هاب پیج اعضای خانواده خودبه‌خود با این آدرس سینک شدند."
+                )
+            trigger_github_pages_sync(force=True)
+        else:
+            old_sub = tunnel_state.get("portal_host")
+            tunnel_state["sub_url"] = url
+            tunnel_state["sub_host"] = host
+            tunnel_state["portal_url"] = url
+            tunnel_state["portal_host"] = host
+            tunnel_state.pop("sub_error", None)
+            print(f"[TUNNEL] Admin Portal & Sub Tunnel Active: {url}")
+            send_admin_portal_startup_alert(url)
+            trigger_github_pages_sync(url, force=True)
+
+        tunnel_state["last_sync"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        sync_3xui_with_tunnels()
 
 def ensure_3xui_provisioned():
     """Auto-provisions 3x-ui admin credentials, API token, LAN isolation, and default VLESS inbound."""
@@ -2220,25 +2258,37 @@ def ensure_services():
         # Only kill orphan cloudflared not belonging to our target ports
         kill_orphan_cloudflared(exclude_pids=tracked_pids)
 
-        # Cloudflare VPN Tunnel (Port VPN_PORT)
+        detach_flags = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) |
+            getattr(subprocess, "DETACHED_PROCESS", 0) |
+            getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        ) if os.name == "nt" else 0
+
+        # Cloudflare VPN Tunnel (Port VPN_PORT) - detached so portal restarts never reset tunnels
         if not vpn_alive:
-            print(f"[Service] Launching Cloudflare VPN Tunnel (port {VPN_PORT}) with HTTP/2 protocol...")
+            print(f"[Service] Launching detached Cloudflare VPN Tunnel (port {VPN_PORT}) with HTTP/2 protocol...")
+            cf_vpn_log = os.path.join(BASE_DIR, "cf-vpn.log")
+            f_vpn = open(cf_vpn_log, "w", encoding="utf-8")
             p_vpn = subprocess.Popen(
                 [CLOUDFLARED_EXE, "tunnel", "--protocol", "http2", "--no-autoupdate", "--url", f"http://127.0.0.1:{VPN_PORT}"],
-                stderr=subprocess.PIPE, bufsize=0
+                stdin=subprocess.DEVNULL, stdout=f_vpn, stderr=subprocess.STDOUT,
+                creationflags=detach_flags, close_fds=(os.name != "nt")
             )
             tunnel_state["vpn_process"] = p_vpn
-            threading.Thread(target=stream_reader, args=(p_vpn, "cf-vpn", True), daemon=True).start()
+            threading.Thread(target=stream_reader, args=(p_vpn, "cf-vpn", True, cf_vpn_log), daemon=True).start()
 
         # Cloudflare Admin Portal & Subscription Tunnel (Port PORTAL_PORT)
         if not sub_alive:
-            print(f"[Service] Launching Cloudflare Admin Portal & Sub Tunnel (port {PORTAL_PORT}) with HTTP/2 protocol...")
+            print(f"[Service] Launching detached Cloudflare Admin Portal & Sub Tunnel (port {PORTAL_PORT}) with HTTP/2 protocol...")
+            cf_sub_log = os.path.join(BASE_DIR, "cf-sub.log")
+            f_sub = open(cf_sub_log, "w", encoding="utf-8")
             p_sub = subprocess.Popen(
                 [CLOUDFLARED_EXE, "tunnel", "--protocol", "http2", "--no-autoupdate", "--url", f"http://127.0.0.1:{PORTAL_PORT}"],
-                stderr=subprocess.PIPE, bufsize=0
+                stdin=subprocess.DEVNULL, stdout=f_sub, stderr=subprocess.STDOUT,
+                creationflags=detach_flags, close_fds=(os.name != "nt")
             )
             tunnel_state["sub_process"] = p_sub
-            threading.Thread(target=stream_reader, args=(p_sub, "cf-sub", False), daemon=True).start()
+            threading.Thread(target=stream_reader, args=(p_sub, "cf-sub", False, cf_sub_log), daemon=True).start()
 
 def sync_xray_policy_and_limits():
     """Enforces per-user bandwidth limits in Xray policy and 3x-ui configuration."""
@@ -2936,6 +2986,8 @@ def get_singbox_subscription(sub_id: str, request: Request):
     return JSONResponse(content=profile, headers={
         "Content-Disposition": f'attachment; filename="{target.get("email", "vpn")}-singbox.json"',
         "Profile-Title": f'{target.get("email", "Family-VPN")}',
+        "Profile-Update-Interval": "1",
+        "profile-update-interval": "1",
         "Subscription-Userinfo": f"upload={target.get('up', 0)}; download={target.get('down', 0)}; total={target.get('totalGB', 0)}"
     })
 
@@ -2972,10 +3024,12 @@ def get_vless_subscription(sub_id: str, request: Request):
 
     vpn_host = get_clean_vpn_host()
     uris = build_resilient_vless_links(target.get("id"), target.get("email", "VPN"), vpn_host)
-    joined = "\n".join(uris)
+    joined = "#profile-update-interval: 1\n" + "\n".join(uris)
     b64 = base64.b64encode(joined.encode("utf-8")).decode("utf-8")
     return PlainTextResponse(b64, headers={
         "Profile-Title": target.get("email", "Family-VPN"),
+        "Profile-Update-Interval": "1",
+        "profile-update-interval": "1",
         "Subscription-Userinfo": f"upload={target.get('up', 0)}; download={target.get('down', 0)}; total={target.get('totalGB', 0)}",
         "profile-title": target.get("email", "Family-VPN"),
         "subscription-userinfo": f"upload={target.get('up', 0)}; download={target.get('down', 0)}; total={target.get('totalGB', 0)}"
