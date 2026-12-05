@@ -1044,8 +1044,14 @@ def trigger_github_pages_sync(portal_url: str = "", force: bool = False):
     def _run():
         try:
             from github_pages_sync import sync_github_pages
-            p_url = portal_url or tunnel_state.get("portal_url") or ""
-            v_host = tunnel_state.get("vpn_host") or ""
+            p_url = (portal_url or tunnel_state.get("portal_url") or "").strip().rstrip("/")
+            if not p_url or "trycloudflare.com" not in p_url:
+                p_host = get_clean_portal_host()
+                if p_host and "trycloudflare.com" in p_host:
+                    p_url = f"https://{p_host}"
+            v_host = get_clean_vpn_host()
+            if v_host == "127.0.0.1":
+                v_host = ""
             if p_url and "trycloudflare.com" in p_url:
                 sync_github_pages(active_portal_url=p_url, active_vpn_host=v_host, force=force)
         except Exception as e:
@@ -2562,6 +2568,18 @@ def watchdog_loop():
                 tunnel_state["watchdog_status"] = "Healthy & Self-Healing Active"
             else:
                 tunnel_state["watchdog_status"] = "Recovering Disconnected Tunnels..."
+
+            # Self-heal GitHub Pages sync drift (e.g. if VPN tunnel rotated slightly after Portal tunnel)
+            p_host_live = get_clean_portal_host()
+            v_host_live = get_clean_vpn_host()
+            if p_host_live and "trycloudflare.com" in p_host_live and v_host_live and "trycloudflare.com" in v_host_live:
+                try:
+                    from github_pages_sync import get_last_synced_state
+                    synced = get_last_synced_state()
+                    if synced.get("last_synced_url") != f"https://{p_host_live}" or synced.get("last_synced_vpn_host") != v_host_live:
+                        trigger_github_pages_sync(f"https://{p_host_live}", force=True)
+                except Exception:
+                    pass
         except Exception as e:
             print(f"[Watchdog Exception] {e}")
         time.sleep(60)

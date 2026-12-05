@@ -15,10 +15,13 @@ import time
 import base64
 import sqlite3
 import tempfile
+import threading
 import subprocess
 import urllib.request
 from typing import Optional, Dict, Any, List, Tuple
 from urllib.parse import quote
+
+_SYNC_LOCK = threading.Lock()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(BASE_DIR, "gh_pages_sync_state.json")
@@ -316,21 +319,26 @@ USER_PAGE_TEMPLATE = """<!DOCTYPE html>
 </html>
 """
 
-def get_last_synced_url() -> str:
+def get_last_synced_state() -> Dict[str, str]:
     if os.path.exists(STATE_FILE):
         try:
             with open(STATE_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return data.get("last_synced_url", "")
+                if isinstance(data, dict):
+                    return data
         except Exception:
             pass
-    return ""
+    return {}
 
-def set_last_synced_url(url: str, commit_id: str = ""):
+def get_last_synced_url() -> str:
+    return get_last_synced_state().get("last_synced_url", "")
+
+def set_last_synced_url(url: str, commit_id: str = "", vpn_host: str = ""):
     try:
         with open(STATE_FILE, "w", encoding="utf-8") as f:
             json.dump({
                 "last_synced_url": url,
+                "last_synced_vpn_host": vpn_host,
                 "commit_id": commit_id,
                 "updated_at": time.strftime("%Y-%m-%d %H:%M:%S")
             }, f, indent=2)
@@ -400,8 +408,12 @@ def get_active_users() -> List[Dict[str, Any]]:
 def sync_github_pages(active_portal_url: Optional[str] = None, active_vpn_host: Optional[str] = None, repo_dir: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     """
     Publishes index.html, 404.html, .nojekyll, AND all user permanent subscription files to the gh-pages branch.
-    Guarantees permanent connectivity for Hiddify / v2rayNG / Sing-Box.
+    Serialized via _SYNC_LOCK so concurrent tunnel rotations never collide on git push.
     """
+    with _SYNC_LOCK:
+        return _sync_github_pages_locked(active_portal_url=active_portal_url, active_vpn_host=active_vpn_host, repo_dir=repo_dir, force=force)
+
+def _sync_github_pages_locked(active_portal_url: Optional[str] = None, active_vpn_host: Optional[str] = None, repo_dir: Optional[str] = None, force: bool = False) -> Dict[str, Any]:
     p_url = (active_portal_url or "").strip().rstrip("/")
     if not p_url:
         p_url = detect_active_portal_url()
@@ -412,6 +424,11 @@ def sync_github_pages(active_portal_url: Optional[str] = None, active_vpn_host: 
 
     if not p_url or "trycloudflare.com" not in p_url:
         return {"success": False, "error": f"Invalid or missing portal URL: '{p_url}'"}
+
+    if not force:
+        prev = get_last_synced_state()
+        if prev.get("last_synced_url") == p_url and (not v_host or prev.get("last_synced_vpn_host") == v_host):
+            return {"success": True, "skipped": True, "url": p_url, "vpn_host": v_host}
 
     target_repo = find_repo_dir(repo_dir)
     if not target_repo:
@@ -538,8 +555,8 @@ def sync_github_pages(active_portal_url: Optional[str] = None, active_vpn_host: 
             text=True, stderr=subprocess.STDOUT
         )
 
-        set_last_synced_url(p_url, commit_id)
-        print(f"[GH-Pages Sync] Successfully updated gh-pages with {len(users)} users -> {p_url} (commit {commit_id[:8]})")
+        set_last_synced_url(p_url, commit_id, vpn_host=v_host)
+        print(f"[GH-Pages Sync] Successfully updated gh-pages with {len(users)} users -> {p_url} (VPN={v_host}, commit {commit_id[:8]})")
         return {
             "success": True,
             "skipped": False,
