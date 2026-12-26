@@ -76,6 +76,7 @@ PORTAL_PORT = int(os.environ.get("PORTAL_PORT") or portal_config.get("PORTAL_POR
 XUI_PORT = int(os.environ.get("XUI_PORT") or portal_config.get("XUI_PORT") or 2053)
 VPN_PORT = int(os.environ.get("VPN_PORT") or portal_config.get("VPN_PORT") or 10000)
 
+PERMANENT_PORTAL_BASE_URL = (os.environ.get("PERMANENT_PORTAL_BASE_URL") or "https://vpn.20277554.xyz").rstrip("/")
 GH_PAGES_BASE_URL = (os.environ.get("GH_PAGES_BASE_URL") or "https://tohid-sargol.github.io/family-home-vpn").rstrip("/")
 ADMIN_TELEGRAM_CHAT_ID = "44573276"
 
@@ -983,9 +984,9 @@ def send_admin_portal_startup_alert(portal_url: str, force: bool = False):
             online_count = sum(1 for c in clients_info.get("clients", []) if c.get("is_online"))
             total_bw = clients_info.get("total_used_str", "0 B")
 
-            admin_url = f"{GH_PAGES_BASE_URL}/admin"
+            admin_url = f"{PERMANENT_PORTAL_BASE_URL}/admin"
             direct_admin_url = f"https://{clean_host}/admin"
-            public_url = f"{GH_PAGES_BASE_URL}/?invite={invite_code}"
+            public_url = f"{PERMANENT_PORTAL_BASE_URL}/?invite={invite_code}"
             direct_portal_url = f"https://{clean_host}"
 
             msg = (
@@ -1087,7 +1088,7 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
             "👥 /users - وضعیت آنلاین بودن و مصرف تک‌تک اعضا\n"
             "🔗 /admin یا /link - دریافت مشخصات و لینک ورود به پنل ادمین\n"
             "⚡ /scan - اسکن بهترین آی‌پی تمیز Anycast کلودفلر\n\n"
-            f"🌐 <b>آدرس دائمی پورتال:</b>\n<code>{GH_PAGES_BASE_URL}/</code>"
+            f"🌐 <b>آدرس دائمی پورتال:</b>\n<code>{PERMANENT_PORTAL_BASE_URL}/</code>"
         )
     elif cmd.startswith("/newuser") or cmd.startswith("کاربر جدید"):
         raw_parts = (text or "").strip().split(maxsplit=1)
@@ -1105,10 +1106,10 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
                 reply = f"❌ <b>خطا در ایجاد کاربر:</b>\n{msg}"
             else:
                 sub_token = u_obj.get("sub_id", "")
-                perm_sub_json = f"{GH_PAGES_BASE_URL}/sub/{sub_token}.json"
-                perm_user_page = f"{GH_PAGES_BASE_URL}/user/{sub_token}/"
-                perm_sub_vless = f"{GH_PAGES_BASE_URL}/sub/{sub_token}.txt"
-                direct_sub_link = f"https://{portal_host}/sub/{sub_token}"
+                perm_sub_json = f"{PERMANENT_PORTAL_BASE_URL}/sub/{sub_token}.json"
+                perm_user_page = f"{PERMANENT_PORTAL_BASE_URL}/user/{sub_token}/"
+                perm_sub_vless = f"{PERMANENT_PORTAL_BASE_URL}/sub/{sub_token}.txt"
+                direct_sub_link = f"{PERMANENT_PORTAL_BASE_URL}/sub/{sub_token}"
 
                 reply = (
                     f"🎉 <b>اشتراک اختصاصی فیلترشکن خانواده برای {user_name} آماده شد!</b>\n"
@@ -1116,19 +1117,18 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
                     "این پیام را می‌توانید مستقیماً برای ایشان فوروارد کنید:\n\n"
                     f"👋 <b>سلام {user_name} عزیز!</b>\n"
                     "لینک اختصاصی و دائمی اتصال شما به اینترنت پرسرعت:\n\n"
+                    f"📋 <b>لینک سابسکریپشن دائمی VLESS (برای v2rayNG / v2rayN):</b>\n"
+                    f"<code>{perm_sub_vless}</code>\n\n"
                     f"🚀 <b>لینک سابسکریپشن دائمی هیدیفای (Permanent JSON):</b>\n"
                     f"<code>{perm_sub_json}</code>\n\n"
                     f"📱 <b>صفحه اختصاصی تحت وب و اتصال ۱ کلیک:</b>\n"
                     f"<code>{perm_user_page}</code>\n\n"
-                    f"📋 <b>لینک سابسکریپشن VLESS (برای v2rayNG):</b>\n"
-                    f"<code>{perm_sub_vless}</code>\n\n"
                     "📱 <b>راهنمای اتصال سریع:</b>\n"
-                    "۱. لینک دائمی هیدیفای بالا را کپی کنید.\n"
-                    "۲. برنامه <b>Hiddify</b> را باز کرده و دکمه <b>«+»</b> را بزنید.\n"
-                    "۳. دکمه دایره‌ای اتصال را لمس کنید.\n\n"
-                    "⚡ <i>مجهز به ۵ مسیر پاک ضد اختلال و دور زدن خودکار سایت‌ها و بانک‌های ایرانی</i>\n"
+                    "۱. لینک دائمی بالا را کپی کرده و در برنامه <b>v2rayNG</b> یا <b>Hiddify</b> وارد کنید.\n"
+                    "۲. گزینه <b>Update Subscription</b> را بزنید و سرور <b>XHTTP</b> یا <b>WS</b> را متصل کنید.\n\n"
+                    "⚡ <i>مجهز به XHTTP پرسرعت + ۵ مسیر پاک ضد اختلال و دور زدن خودکار سایت‌های ایرانی</i>\n"
                     "───────────────────\n"
-                    "✅ <i>سقف سرعت: ۱۰ مگابیت بر ثانیه | حجم ترافیک: نامحدود</i>"
+                    "✅ <i>حجم ترافیک: نامحدود</i>"
                 )
     elif cmd in ("/test", "/check", "تست", "چک"):
         p_ok = check_portal_tunnel_alive(portal_host)
@@ -1172,21 +1172,19 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
     elif cmd in ("/admin", "/link", "لینک", "ادمین", "پنل"):
         reply = (
             "🔐 <b>مشخصات و لینک ورود به پنل مدیریت (ادمین):</b>\n\n"
-            f"🌐 <b>لینک دائمی گیت‌هاب (پیشنهادی):</b>\n"
-            f"<a href=\"{GH_PAGES_BASE_URL}/admin\">{GH_PAGES_BASE_URL}/admin</a>\n\n"
-            f"🔗 <b>لینک ورود مستقیم تونل:</b>\n"
-            f"<a href=\"{admin_url}\">{admin_url}</a>\n\n"
+            f"🌐 <b>لینک دائمی اختصاصی (پیشنهادی):</b>\n"
+            f"<a href=\"{PERMANENT_PORTAL_BASE_URL}/admin\">{PERMANENT_PORTAL_BASE_URL}/admin</a>\n\n"
             "👤 <b>نام کاربری:</b> <code>admin</code> یا <code>Tohid</code>\n"
             "🔑 <b>رمز عبور:</b> <code>75547554</code>\n"
             f"🎫 <b>کد دعوت اعضا:</b> <code>{invite_code}</code>\n\n"
             f"🔗 <b>لینک دعوت دائمی اعضای خانواده:</b>\n"
-            f"<code>{GH_PAGES_BASE_URL}/?invite={invite_code}</code>"
+            f"<code>{PERMANENT_PORTAL_BASE_URL}/?invite={invite_code}</code>"
         )
     elif cmd in ("/invite", "دعوت", "کد دعوت", "لینک دعوت"):
         reply = (
             "🎫 <b>لینک دعوت اختصاصی اعضای خانواده:</b>\n\n"
             f"🔗 <b>لینک دائمی ثبت‌نام با کد دعوت {invite_code}:</b>\n"
-            f"<code>{GH_PAGES_BASE_URL}/?invite={invite_code}</code>\n\n"
+            f"<code>{PERMANENT_PORTAL_BASE_URL}/?invite={invite_code}</code>\n\n"
             "این لینک را می‌توانید برای هر یک از اعضای خانواده بفرستید تا با وارد کردن نام خود، اشتراک اختصاصی دریافت کنند."
         )
     elif cmd in ("/status", "وضعیت", "استاتوس"):
@@ -1204,8 +1202,8 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
         reply = (
             "📊 <b>گزارش لحظه‌ای وضعیت سامانه فیلترشکن خانواده:</b>\n\n"
             f"🌐 <b>پورتال مدیریت وب:</b> {portal_status}\n\n"
-            f"🔗 <b>پورتال دائمی گیت‌هاب:</b>\n"
-            f"<code>{GH_PAGES_BASE_URL}</code>\n\n"
+            f"🔗 <b>آدرس دائمی پورتال:</b>\n"
+            f"<code>{PERMANENT_PORTAL_BASE_URL}/</code>\n\n"
             f"🛡️ <b>هسته تونل VLESS:</b> {vpn_status}\n\n"
             f"⚡ <b>سریع‌ترین آی‌پی کلودفلر:</b> <code>{best_ip}</code>\n"
             f"⏱️ <b>تاخیر (Latency):</b> {lat} ms\n\n"
@@ -1225,7 +1223,7 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
             for idx, c in enumerate(clients_list, 1):
                 name = c.get("name") or c.get("email")
                 email = c.get("email")
-                status = "🟢 آنلاین" if c.get("is_online") else (f"🟡 آخرین اتصال: {c.get('last_seen_fa')}" if c.get("last_seen_fa") != "تاکنون متصل نشده" else "⚪ آماده اتصال")
+                status = "🟢 آنلاین" if c.get("is_online") else (f"🟡 آخرین اتصال: {c.get('last_seen_fa')}" if c.get('last_seen_fa') != "تاکنون متصل نشده" else "⚪ آماده اتصال")
                 ip = c.get("last_ip") or "ثبت نشده"
                 used = c.get("total_used_str", "0 B")
                 up = c.get("up_str", "0 B")
@@ -1233,7 +1231,7 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
                 bw = c.get("bandwidth_limit_mbps", 10)
                 bw_str = f"{bw} Mbps" if bw > 0 else "نامحدود"
                 sub_id = c.get("subId", "")
-                perm_link = f"{GH_PAGES_BASE_URL}/sub/{sub_id}.json" if sub_id else ""
+                perm_link = f"{PERMANENT_PORTAL_BASE_URL}/sub/{sub_id}.txt" if sub_id else ""
 
                 lines.append(
                     f"{idx}. <b>{name}</b>\n"
@@ -2702,7 +2700,7 @@ def generate_qr_b64(text: str) -> str:
     return base64.b64encode(buf.getvalue()).decode("utf-8")
 
 def build_sub_link(sub_id: str, format_type: str = "smart", request: Optional[Request] = None) -> str:
-    base = GH_PAGES_BASE_URL.rstrip("/")
+    base = PERMANENT_PORTAL_BASE_URL.rstrip("/")
     if format_type == "json":
         return f"{base}/sub/{sub_id}.json"
     elif format_type == "vless":
@@ -2958,6 +2956,7 @@ class UnifiedAuthMiddleware(BaseHTTPMiddleware):
         if (
             path == "/" or
             path.startswith("/sub/") or
+            path.startswith("/user/") or
             path.startswith("/rules/") or
             path.startswith("/static/") or
             path in ["/login", "/register", "/favicon.ico", "/help"] or
@@ -3081,6 +3080,11 @@ def get_smart_subscription(sub_id: str, request: Request, format: Optional[str] 
     ua = request.headers.get("user-agent", "").lower()
     accept = request.headers.get("accept", "").lower()
 
+    if sub_id.endswith(".json"):
+        return get_singbox_subscription(sub_id[:-5], request)
+    elif sub_id.endswith(".txt"):
+        return get_vless_subscription(sub_id[:-4], request)
+
     if format == "json" or format == "singbox":
         return get_singbox_subscription(sub_id, request)
     elif format == "vless" or format == "base64":
@@ -3090,6 +3094,60 @@ def get_smart_subscription(sub_id: str, request: Request, format: Optional[str] 
         return get_singbox_subscription(sub_id, request)
     else:
         return get_vless_subscription(sub_id, request)
+
+@app.get("/user/{sub_id}", response_class=HTMLResponse)
+@app.get("/user/{sub_id}/", response_class=HTMLResponse)
+def get_public_user_landing_page(sub_id: str, request: Request):
+    """Serves the dedicated 1-click user subscription page directly from the custom domain."""
+    update_tunnel_state_from_request(request)
+    user_name = "کاربر خانواده"
+    found = False
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("SELECT name, email, sub_id FROM users WHERE sub_id = ? OR lower(email) = ?", (sub_id, sub_id.lower()))
+        row = cur.fetchone()
+        conn.close()
+        if row:
+            user_name = row["name"] or row["email"] or user_name
+            sub_id = row["sub_id"] or sub_id
+            found = True
+    except Exception:
+        pass
+    if not found:
+        try:
+            ib = get_inbound_and_clients()
+            if ib:
+                settings = ib.get("settings", {})
+                if isinstance(settings, str):
+                    settings = json.loads(settings)
+                for c in settings.get("clients", []):
+                    if c.get("subId") == sub_id or c.get("email") == sub_id:
+                        user_name = c.get("email") or user_name
+                        sub_id = c.get("subId") or sub_id
+                        found = True
+                        break
+        except Exception:
+            pass
+    if not found:
+        raise HTTPException(status_code=404, detail="User subscription not found")
+
+    from github_pages_sync import USER_PAGE_TEMPLATE
+    base = PERMANENT_PORTAL_BASE_URL.rstrip("/")
+    perm_json_url = f"{base}/sub/{sub_id}.json"
+    perm_raw_url = f"{base}/sub/{sub_id}.txt"
+    hiddify_deep = f"hiddify://install-sub?url={quote(perm_json_url)}&name={quote('FamilyVPN-' + user_name)}"
+    v2rayng_deep = f"v2rayng://install-sub?url={quote(perm_raw_url)}&name={quote('FamilyVPN-' + user_name)}"
+    html = (
+        USER_PAGE_TEMPLATE
+        .replace("__USER_NAME__", user_name)
+        .replace("__PERM_SUB_JSON__", perm_json_url)
+        .replace("__PERM_SUB_RAW__", perm_raw_url)
+        .replace("__HIDDIFY_DEEP_LINK__", hiddify_deep)
+        .replace("__V2RAYNG_DEEP_LINK__", v2rayng_deep)
+        .replace("__ACTIVE_PORTAL_URL__", base)
+    )
+    return HTMLResponse(html)
 
 # ----------------- Auth API Endpoints (Login, Register, Logout) ----------------- #
 
@@ -3427,7 +3485,7 @@ def api_admin_overview(request: Request):
 
     invite_code = get_invite_code()
     portal_host = get_clean_portal_host(request)
-    shareable_invite_url = f"{GH_PAGES_BASE_URL}/?invite={invite_code}"
+    shareable_invite_url = f"{PERMANENT_PORTAL_BASE_URL}/?invite={invite_code}"
     portal_url = f"https://{portal_host}" if portal_host else f"http://127.0.0.1:{PORTAL_PORT}"
     vpn_host = get_clean_vpn_host()
     vpn_url = f"https://{vpn_host}" if vpn_host != "127.0.0.1" else "Connecting..."
@@ -5647,7 +5705,7 @@ ADMIN_PAGE_HTML = """<!DOCTYPE html>
         let publicUrl = overviewData.shareable_invite_url;
         if (!publicUrl || publicUrl.includes('Pending...') || publicUrl.includes('Connecting...')) {
           const invite = overviewData.invite_code || currentInviteCode || '';
-          publicUrl = `https://tohid-sargol.github.io/family-home-vpn/?invite=${invite}`;
+          publicUrl = `https://vpn.20277554.xyz/?invite=${invite}`;
         }
         document.getElementById('heroPublicUrl').textContent = publicUrl;
 
@@ -5670,7 +5728,7 @@ ADMIN_PAGE_HTML = """<!DOCTYPE html>
         console.error('Overview error:', e);
         const heroEl = document.getElementById('heroPublicUrl');
         if (heroEl && (heroEl.textContent.includes('اتصال') || heroEl.textContent.includes('Connecting'))) {
-          heroEl.textContent = `https://tohid-sargol.github.io/family-home-vpn/?invite=${currentInviteCode || ''}`;
+          heroEl.textContent = `https://vpn.20277554.xyz/?invite=${currentInviteCode || ''}`;
         }
       }
     }
@@ -6719,7 +6777,7 @@ def get_admin_page(request: Request):
     latency = int(opt_state.get("latency_ms", 63) or 63)
     portal_host = get_clean_portal_host(request)
     invite_code = get_invite_code()
-    perm_invite_url = f"{GH_PAGES_BASE_URL}/?invite={invite_code}"
+    perm_invite_url = f"{PERMANENT_PORTAL_BASE_URL}/?invite={invite_code}"
 
     # Fetch and pre-render users directly into the HTML
     clients_data = get_clients_list_internal(request)

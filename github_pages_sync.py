@@ -518,8 +518,9 @@ def _sync_github_pages_locked(active_portal_url: Optional[str] = None, active_vp
             # C. Dedicated User Landing Page under user/{sub_id}/index.html
             u_dir = os.path.join(temp_dir, "user", sub_id)
             os.makedirs(u_dir, exist_ok=True)
-            perm_json_url = f"{GH_PAGES_BASE}/sub/{sub_id}.json"
-            perm_raw_url = f"{GH_PAGES_BASE}/sub/{sub_id}.txt"
+            primary_base = p_url if p_url else GH_PAGES_BASE
+            perm_json_url = f"{primary_base}/sub/{sub_id}.json"
+            perm_raw_url = f"{primary_base}/sub/{sub_id}.txt"
             hiddify_deep = f"hiddify://install-sub?url={quote(perm_json_url)}&name={quote('FamilyVPN-' + name)}"
             v2rayng_deep = f"v2rayng://install-sub?url={quote(perm_raw_url)}&name={quote('FamilyVPN-' + name)}"
 
