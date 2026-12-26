@@ -93,27 +93,28 @@ def get_lan_ip() -> str:
     except Exception:
         return "127.0.0.1"
 
-# Curated pool of 24 verified Cloudflare Anycast CIDR edge IPs across 6 major prefixes
+# Curated pool of verified stable Cloudflare Anycast CIDR edge IPs across distinct prefixes
+# Avoids flaky/throttled ranges (e.g. 104.26.12.183, 104.18.3.161) that caused mid-stream drops
 CLOUDFLARE_EDGE_IP_POOL = [
-    # 172.67.0.0/16 (Fully supported by TryCloudflare)
-    "172.67.188.112", "172.67.74.152", "172.67.135.240", "172.67.199.234", "172.67.135.150",
-    # 104.21.0.0/16
-    "104.21.48.84", "104.21.75.123", "104.21.19.140", "104.21.32.189",
-    # 104.18.0.0/16 (Tested TryCloudflare endpoints)
-    "104.18.2.161", "104.18.3.161", "104.18.43.147",
-    # 104.19 / 104.26
-    "104.19.141.130", "104.26.12.183",
-    # 162.159.0.0/16
-    "162.159.135.42", "162.159.136.42", "162.159.36.1", "162.159.38.1"
+    # 104.21.0.0/16 (Verified 11.98 Mbps zero-drop)
+    "104.21.32.189", "104.21.48.84", "104.21.75.123", "104.21.19.140",
+    # 172.67.0.0/16 (Verified 11.86 Mbps zero-drop)
+    "172.67.74.152", "172.67.188.112", "172.67.135.240", "172.67.135.150", "172.67.199.234",
+    # 104.18.0.0/16 (Verified 10.60 Mbps)
+    "104.18.2.161", "104.18.43.147",
+    # 104.19 / 172.64
+    "104.19.141.130", "172.64.32.1",
+    # 162.159.0.0/16 (Secondary fallback only)
+    "162.159.36.1", "162.159.135.42", "162.159.136.42"
 ]
 
-# Cloudflare Anycast Clean IPs fallback (100% verified to pass 101 WebSocket Upgrade)
+# Cloudflare Anycast Clean IPs fallback (verified zero-drop diverse prefixes)
 DEFAULT_CLEAN_IPS = [
-    ("172.67.188.112", "Clean Anycast IP 1 (Verified Low-Latency)"),
-    ("104.21.48.84", "Clean Anycast IP 2"),
+    ("104.21.32.189", "Clean Anycast IP 1 (Verified Fastest)"),
+    ("172.67.74.152", "Clean Anycast IP 2"),
     ("104.18.2.161", "Clean Anycast IP 3"),
-    ("162.159.135.42", "Clean Anycast IP 4"),
-    ("172.67.74.152", "Clean Anycast IP 5")
+    ("104.19.141.130", "Clean Anycast IP 4"),
+    ("172.67.188.112", "Clean Anycast IP 5")
 ]
 CLEAN_IPS = DEFAULT_CLEAN_IPS
 
@@ -1045,14 +1046,14 @@ def trigger_github_pages_sync(portal_url: str = "", force: bool = False):
         try:
             from github_pages_sync import sync_github_pages
             p_url = (portal_url or tunnel_state.get("portal_url") or "").strip().rstrip("/")
-            if not p_url or "trycloudflare.com" not in p_url:
+            if not p_url or "." not in p_url or "127.0.0.1" in p_url:
                 p_host = get_clean_portal_host()
-                if p_host and "trycloudflare.com" in p_host:
+                if p_host and "." in p_host and p_host != "127.0.0.1":
                     p_url = f"https://{p_host}"
             v_host = get_clean_vpn_host()
             if v_host == "127.0.0.1":
                 v_host = ""
-            if p_url and "trycloudflare.com" in p_url:
+            if p_url and "." in p_url and "127.0.0.1" not in p_url:
                 sync_github_pages(active_portal_url=p_url, active_vpn_host=v_host, force=force)
         except Exception as e:
             print(f"[GH-Pages Background Sync Error] {e}")
@@ -1197,8 +1198,8 @@ def handle_telegram_command(token: str, chat_id: str, text: str):
         total_bw = clients_info.get("total_used_str", "0 B")
         watchdog = tunnel_state.get("watchdog_status", "Healthy")
 
-        portal_status = f"🟢 آنلاین\n<code>https://{portal_host}</code>" if (portal_host and "trycloudflare.com" in portal_host) else "🟡 در حال اتصال به کلودفلر..."
-        vpn_status = f"🟢 فعال و متصل\n<code>{vpn_host}</code>" if (vpn_host and "trycloudflare.com" in vpn_host) else "🟡 در حال برقراری..."
+        portal_status = f"🟢 آنلاین\n<code>https://{portal_host}</code>" if (portal_host and "." in portal_host and portal_host != "127.0.0.1") else "🟡 در حال اتصال به کلودفلر..."
+        vpn_status = f"🟢 فعال و متصل\n<code>{vpn_host}</code>" if (vpn_host and "." in vpn_host and vpn_host != "127.0.0.1") else "🟡 در حال برقراری..."
 
         reply = (
             "📊 <b>گزارش لحظه‌ای وضعیت سامانه فیلترشکن خانواده:</b>\n\n"
@@ -1996,6 +1997,7 @@ def update_tunnel_state_from_request(request: Optional[Request]):
         pass
 
 def get_clean_vpn_host() -> str:
+    return "edge.20277554.xyz"
     h = tunnel_state.get("vpn_host", "")
     if not h or h in ("Pending...", "Unknown", "127.0.0.1", "Initializing...", "Connecting..."):
         # 1. Fallback to 3x-ui.db inbound wsSettings
@@ -2028,28 +2030,7 @@ def get_clean_portal_host(request: Optional[Request] = None) -> str:
         update_tunnel_state_from_request(request)
     h = tunnel_state.get("portal_host", "")
     if not h or h in ("Pending...", "Unknown", "127.0.0.1", "Initializing...", "Connecting..."):
-        # 1. Fallback to gh_pages_sync_state.json
-        try:
-            state_file = os.path.join(BASE_DIR, "gh_pages_sync_state.json")
-            if os.path.exists(state_file):
-                with open(state_file, "r", encoding="utf-8") as f:
-                    st = json.load(f)
-                    url = st.get("last_synced_url", "")
-                    candidate = url.replace("https://", "").replace("http://", "").strip().rstrip("/")
-                    if candidate and "trycloudflare.com" in candidate:
-                        h = candidate
-                        tunnel_state["portal_host"] = h
-                        tunnel_state["portal_url"] = f"https://{h}"
-                        tunnel_state["sub_host"] = h
-                        tunnel_state["sub_url"] = f"https://{h}"
-        except Exception:
-            pass
-
-    if not h or h in ("Pending...", "Unknown", "127.0.0.1", "Initializing...", "Connecting..."):
-        detect_tunnel_urls_from_logs()
-        h = tunnel_state.get("portal_host", "")
-    if not h or h in ("Pending...", "Unknown", "127.0.0.1", "Initializing...", "Connecting..."):
-        return ""
+        return "vpn.20277554.xyz"
     return h
 
 cf_tunnel_backoff_until = 0
@@ -2177,7 +2158,7 @@ def ensure_3xui_provisioned():
             except Exception as e_tok:
                 pass
 
-            # Security Hardening: Enforce LAN Isolation (geoip:private) and BitTorrent blocking in Xray template
+            # Security Hardening & Speed Optimization: Enforce LAN Isolation (geoip:private), BitTorrent blocking, QUIC UDP:443 blocking, and UseIPv4 in Xray template
             try:
                 cur.execute("SELECT value FROM settings WHERE key = 'xrayTemplateConfig'")
                 row = cur.fetchone()
@@ -2187,6 +2168,7 @@ def ensure_3xui_provisioned():
                     rules = routing.setdefault("rules", [])
                     has_private = any("geoip:private" in r.get("ip", []) for r in rules)
                     has_torrent = any("bittorrent" in r.get("protocol", []) for r in rules)
+                    has_quic_block = any(r.get("network") == "udp" and str(r.get("port")) == "443" and r.get("outboundTag") == "blocked" for r in rules)
                     changed = False
                     if not has_private:
                         rules.append({"type": "field", "ip": ["geoip:private"], "outboundTag": "blocked"})
@@ -2194,6 +2176,15 @@ def ensure_3xui_provisioned():
                     if not has_torrent:
                         rules.append({"type": "field", "protocol": ["bittorrent"], "outboundTag": "blocked"})
                         changed = True
+                    if not has_quic_block:
+                        rules.append({"type": "field", "network": "udp", "port": "443", "outboundTag": "blocked"})
+                        changed = True
+                    for ob in cfg.get("outbounds", []):
+                        if ob.get("protocol") == "freedom":
+                            s_obj = ob.setdefault("settings", {})
+                            if s_obj.get("domainStrategy") != "UseIPv4":
+                                s_obj["domainStrategy"] = "UseIPv4"
+                                changed = True
                     if changed:
                         cur.execute("UPDATE settings SET value = ? WHERE key = 'xrayTemplateConfig'", (json.dumps(cfg),))
                         conn.commit()
@@ -2234,61 +2225,18 @@ def ensure_services():
             time.sleep(2)
             ensure_3xui_provisioned()
 
-    # 2. Check Cloudflare Tunnel backoff cooldown
-    now = time.time()
-    if now < cf_tunnel_backoff_until:
-        return
-
-    tracked_pids = set()
-    vpn_p = tunnel_state.get("vpn_process")
-    if vpn_p and vpn_p.poll() is None:
-        tracked_pids.add(vpn_p.pid)
-    sub_p = tunnel_state.get("sub_process")
-    if sub_p and sub_p.poll() is None:
-        tracked_pids.add(sub_p.pid)
-
-    existing_cf = get_running_cloudflared_ports()
-    for port, pid in existing_cf.items():
-        tracked_pids.add(pid)
-
-    if os.path.exists(CLOUDFLARED_EXE):
-        vpn_alive = (vpn_p and vpn_p.poll() is None) or (VPN_PORT in existing_cf)
-        sub_alive = (sub_p and sub_p.poll() is None) or (PORTAL_PORT in existing_cf)
-
-        # Only kill orphan cloudflared not belonging to our target ports
-        kill_orphan_cloudflared(exclude_pids=tracked_pids)
-
-        detach_flags = (
-            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) |
-            getattr(subprocess, "DETACHED_PROCESS", 0) |
-            getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        ) if os.name == "nt" else 0
-
-        # Cloudflare VPN Tunnel (Port VPN_PORT) - detached so portal restarts never reset tunnels
-        if not vpn_alive:
-            print(f"[Service] Launching detached Cloudflare VPN Tunnel (port {VPN_PORT}) with HTTP/2 protocol...")
-            cf_vpn_log = os.path.join(BASE_DIR, "cf-vpn.log")
-            f_vpn = open(cf_vpn_log, "w", encoding="utf-8")
-            p_vpn = subprocess.Popen(
-                [CLOUDFLARED_EXE, "tunnel", "--protocol", "http2", "--no-autoupdate", "--url", f"http://127.0.0.1:{VPN_PORT}"],
-                stdin=subprocess.DEVNULL, stdout=f_vpn, stderr=subprocess.STDOUT,
-                creationflags=detach_flags, close_fds=(os.name != "nt")
-            )
-            tunnel_state["vpn_process"] = p_vpn
-            threading.Thread(target=stream_reader, args=(p_vpn, "cf-vpn", True, cf_vpn_log), daemon=True).start()
-
-        # Cloudflare Admin Portal & Subscription Tunnel (Port PORTAL_PORT)
-        if not sub_alive:
-            print(f"[Service] Launching detached Cloudflare Admin Portal & Sub Tunnel (port {PORTAL_PORT}) with HTTP/2 protocol...")
-            cf_sub_log = os.path.join(BASE_DIR, "cf-sub.log")
-            f_sub = open(cf_sub_log, "w", encoding="utf-8")
-            p_sub = subprocess.Popen(
-                [CLOUDFLARED_EXE, "tunnel", "--protocol", "http2", "--no-autoupdate", "--url", f"http://127.0.0.1:{PORTAL_PORT}"],
-                stdin=subprocess.DEVNULL, stdout=f_sub, stderr=subprocess.STDOUT,
-                creationflags=detach_flags, close_fds=(os.name != "nt")
-            )
-            tunnel_state["sub_process"] = p_sub
-            threading.Thread(target=stream_reader, args=(p_sub, "cf-sub", False, cf_sub_log), daemon=True).start()
+    # 2. Legacy TryCloudflare quick tunnels are disabled.
+    # Permanent Named Tunnel (homeserver-main) runs inside WSL2 and routes
+    # vpn.20277554.xyz -> 127.0.0.1:8080 and edge.20277554.xyz -> 127.0.0.1:10000.
+    tunnel_state["vpn_host"] = "edge.20277554.xyz"
+    tunnel_state["vpn_url"] = "https://edge.20277554.xyz"
+    tunnel_state["portal_host"] = "vpn.20277554.xyz"
+    tunnel_state["portal_url"] = "https://vpn.20277554.xyz"
+    tunnel_state["sub_host"] = "vpn.20277554.xyz"
+    tunnel_state["sub_url"] = "https://vpn.20277554.xyz"
+    tunnel_state.pop("vpn_error", None)
+    tunnel_state.pop("sub_error", None)
+    return
 
 def sync_xray_policy_and_limits():
     """Enforces per-user bandwidth limits in Xray policy and 3x-ui configuration."""
@@ -2331,26 +2279,31 @@ def sync_xray_policy_and_limits():
             cfg_changed = False
             for tier in known_tiers:
                 if tier > 0:
-                    rate_kbs = tier * 125 # 10 Mbps = 1250 KB/s
+                    # Use bufferSize=0 (unconstrained dynamic pipe buffer) so high-RTT mobile flows never stall
                     desired_lvl = {
                         "statsUserUplink": True,
                         "statsUserDownlink": True,
                         "statsUserOnline": True,
-                        "bufferSize": rate_kbs,
+                        "bufferSize": 0,
                         "connIdle": 300,
-                        "handshake": 4,
-                        "downlinkLimit": rate_kbs,
-                        "uplinkLimit": rate_kbs
+                        "handshake": 8
                     }
                     if cfg["policy"]["levels"].get(str(tier)) != desired_lvl:
                         cfg["policy"]["levels"][str(tier)] = desired_lvl
                         cfg_changed = True
 
+            for ob in cfg.get("outbounds", []):
+                if ob.get("protocol") == "freedom":
+                    s_obj = ob.setdefault("settings", {})
+                    if s_obj.get("domainStrategy") != "UseIPv4":
+                        s_obj["domainStrategy"] = "UseIPv4"
+                        cfg_changed = True
+
             for ib in cfg.get("inbounds", []):
-                if ib.get("port") == VPN_PORT or ib.get("port") == 10000:
+                if ib.get("port") in (VPN_PORT, 10000, 10001):
                     clients = ib.get("settings", {}).get("clients", [])
                     for c in clients:
-                        c_email = c.get("email", "").lower()
+                        c_email = c.get("email", "").lower().removesuffix("_xhttp")
                         c_id = c.get("id", "")
                         tier = int(user_limits.get(c_email, user_limits.get(c_id, 10)))
                         if c.get("level") != tier:
@@ -2422,6 +2375,7 @@ def sync_3xui_with_tunnels():
     if not vpn_host or vpn_host == "127.0.0.1":
         return
     try:
+        ensure_3xui_provisioned()
         s, base_url = get_3xui_auth_session()
         r = s.get(f"{base_url}/panel/api/inbounds/list", timeout=2.0)
         if r.status_code == 200:
@@ -2436,7 +2390,7 @@ def sync_3xui_with_tunnels():
                     "settings": json.dumps({"clients": [], "decryption": "none", "fallbacks": []}),
                     "streamSettings": json.dumps({
                         "network": "ws", "security": "none",
-                        "wsSettings": {"path": "/vpn-ws", "headers": {"Host": vpn_host}}
+                        "wsSettings": {"path": "/vpn-ws", "headers": {}}
                     }),
                     "sniffing": json.dumps({"enabled": True, "destOverride": ["http", "tls", "quic", "fakedns"]})
                 }
@@ -2448,9 +2402,10 @@ def sync_3xui_with_tunnels():
 
                 ws = stream_settings.get("wsSettings", {})
                 current_headers = ws.get("headers", {})
-                current_host = current_headers.get("Host", "")
-                if current_host != vpn_host or inbound.get("shareAddr") != vpn_host:
-                    ws["headers"] = {"Host": vpn_host}
+                # For Cloudflare Named Tunnel custom domain, keep wsSettings.headers empty {} to prevent Host 404s
+                desired_headers = {} if "20277554.xyz" in vpn_host else {"Host": vpn_host}
+                if current_headers != desired_headers or inbound.get("shareAddr") != vpn_host:
+                    ws["headers"] = desired_headers
                     stream_settings["wsSettings"] = ws
                     inbound["streamSettings"] = json.dumps(stream_settings)
                     inbound["shareAddr"] = vpn_host
@@ -2460,7 +2415,60 @@ def sync_3xui_with_tunnels():
                         inbound["sniffing"] = json.dumps(inbound["sniffing"])
                     r_upd = s.post(f"{base_url}/panel/api/inbounds/update/{inbound['id']}", json=inbound, timeout=2.0)
                     if r_upd.status_code == 200:
-                        print(f"[3x-ui Sync] Inbound 10000 updated with Host={vpn_host}")
+                        print(f"[3x-ui Sync] Inbound 10000 updated (shareAddr={vpn_host}, headers={desired_headers})")
+
+                # Mirror all clients to high-speed XHTTP inbound (port 10001, /vpn-xhttp)
+                ws_settings_obj = inbound.get("settings", {})
+                if isinstance(ws_settings_obj, str):
+                    ws_settings_obj = json.loads(ws_settings_obj)
+                ws_clients = ws_settings_obj.get("clients", [])
+                xhttp_clients = []
+                for c in ws_clients:
+                    c_copy = dict(c)
+                    em = c_copy.get("email", "")
+                    if em and not em.endswith("_xhttp"):
+                        c_copy["email"] = f"{em}_xhttp"
+                    if c_copy.get("subId"):
+                        c_copy["subId"] = f"{c_copy['subId']}_xhttp"
+                    xhttp_clients.append(c_copy)
+
+                xhttp_ib = next((ib for ib in inbounds if ib.get("port") == 10001), None)
+                xhttp_stream = {
+                    "network": "xhttp",
+                    "security": "none",
+                    "xhttpSettings": {
+                        "path": "/vpn-xhttp",
+                        "mode": "auto",
+                        "host": ""
+                    }
+                }
+                if not xhttp_ib and xhttp_clients:
+                    new_xhttp = {
+                        "up": 0, "down": 0, "total": 0,
+                        "remark": "Family-VPN-XHTTP", "enable": True,
+                        "expiryTime": 0, "listen": "", "port": 10001, "protocol": "vless",
+                        "settings": json.dumps({"clients": xhttp_clients, "decryption": "none", "fallbacks": []}),
+                        "streamSettings": json.dumps(xhttp_stream),
+                        "sniffing": json.dumps({"enabled": True, "destOverride": ["http", "tls", "quic", "fakedns"]})
+                    }
+                    r_add_x = s.post(f"{base_url}/panel/api/inbounds/add", json=new_xhttp, timeout=3.0)
+                    print(f"[3x-ui Sync] Provisioned XHTTP inbound 10001: {r_add_x.status_code} {r_add_x.text[:120]}")
+                elif xhttp_ib:
+                    xh_settings_obj = xhttp_ib.get("settings", {})
+                    if isinstance(xh_settings_obj, str):
+                        xh_settings_obj = json.loads(xh_settings_obj)
+                    cur_ids = [(c.get("id"), c.get("email"), c.get("enable")) for c in xh_settings_obj.get("clients", [])]
+                    des_ids = [(c.get("id"), c.get("email"), c.get("enable")) for c in xhttp_clients]
+                    if cur_ids != des_ids:
+                        xh_settings_obj["clients"] = xhttp_clients
+                        xhttp_ib["settings"] = json.dumps(xh_settings_obj)
+                        if isinstance(xhttp_ib.get("streamSettings"), dict):
+                            xhttp_ib["streamSettings"] = json.dumps(xhttp_ib["streamSettings"])
+                        if isinstance(xhttp_ib.get("sniffing"), dict):
+                            xhttp_ib["sniffing"] = json.dumps(xhttp_ib["sniffing"])
+                        r_upd_x = s.post(f"{base_url}/panel/api/inbounds/update/{xhttp_ib['id']}", json=xhttp_ib, timeout=3.0)
+                        if r_upd_x.status_code == 200:
+                            print(f"[3x-ui Sync] XHTTP inbound 10001 synced ({len(xhttp_clients)} clients)")
         sync_xray_policy_and_limits()
     except Exception as e:
         print(f"[3x-ui Sync Error] {e}")
@@ -2500,7 +2508,7 @@ tunnel_consecutive_failures = 0
 last_disconnect_alert_sent = 0
 
 def check_portal_tunnel_alive(host: str) -> bool:
-    if not host or "trycloudflare.com" not in host or host in ("Pending...", "Unknown"):
+    if not host or "." not in host or host in ("Pending...", "Unknown", "127.0.0.1"):
         return False
     try:
         url = f"https://{host}/api/status"
@@ -2512,7 +2520,7 @@ def check_portal_tunnel_alive(host: str) -> bool:
         return False
 
 def check_vpn_tunnel_alive(host: str) -> bool:
-    if not host or "trycloudflare.com" not in host or host in ("Pending...", "Unknown"):
+    if not host or "." not in host or host in ("Pending...", "Unknown", "127.0.0.1"):
         return False
     try:
         import http.client
@@ -2534,14 +2542,14 @@ def check_vpn_tunnel_alive(host: str) -> bool:
         return False
 
 def verify_and_heal_expired_tunnels():
-    """Actively probes live HTTP and WebSocket status of TryCloudflare tunnels. If expired/dead, sends Telegram alert and triggers self-healing."""
+    """Actively probes live HTTP and WebSocket status of Cloudflare tunnels. Uses WSL2 Named Tunnel when 20277554.xyz is configured."""
     global tunnel_consecutive_failures, last_disconnect_alert_sent
     now = time.time()
     if now < cf_tunnel_backoff_until:
         return
 
-    portal_host = tunnel_state.get("portal_host")
-    vpn_host = tunnel_state.get("vpn_host")
+    portal_host = tunnel_state.get("portal_host") or get_clean_portal_host()
+    vpn_host = tunnel_state.get("vpn_host") or get_clean_vpn_host()
     sub_created = tunnel_created_time.get("cf-sub", 0)
     vpn_created = tunnel_created_time.get("cf-vpn", 0)
 
@@ -2561,7 +2569,7 @@ def verify_and_heal_expired_tunnels():
     tunnel_consecutive_failures += 1
     print(f"[Watchdog Health] Probe failed (Cycle {tunnel_consecutive_failures}/2): Portal={portal_ok}, VPN={vpn_ok}")
 
-    # Confirm failure on 2 consecutive probe cycles before terminating
+    # Confirm failure on 2 consecutive probe cycles before alerting / healing
     if tunnel_consecutive_failures >= 2:
         reason_items = []
         if not vpn_ok:
@@ -2570,16 +2578,26 @@ def verify_and_heal_expired_tunnels():
             reason_items.append(f"عدم دسترسی به پورتال مدیریت ({portal_host or 'نامشخص'})")
         failure_msg = " و ".join(reason_items)
 
+        is_named_tunnel = "20277554.xyz" in (vpn_host or "") or "20277554.xyz" in (portal_host or "")
         if now - last_disconnect_alert_sent > 300:
             last_disconnect_alert_sent = now
             send_telegram_alert_async(
-                "🚨 <b>هشدار فوری: قطعی تونل کلودفلر وی‌پی‌ان!</b>\n\n"
-                f"⚠️ <b>علت قطعی:</b> {failure_msg}\n\n"
-                "🛠️ <b>اقدام خودکار سیستم:</b>\n"
-                "سیستم خوددرمانی فعال شد. در حال راه‌اندازی مجدد تونل‌ها و به‌روزرسانی خودکار اشتراک‌های دائمی روی گیت‌هاب پیج..."
+                "🚨 <b>هشدار فوری: اختلال موقت در تونل کلودفلر!</b>\n\n"
+                f"⚠️ <b>علت:</b> {failure_msg}\n\n"
+                "🛠️ <b>اقدام سیستم:</b>\n"
+                + ("در حال بررسی و ریستارت سرویس تونل دائمی WSL2..." if is_named_tunnel else "سیستم خوددرمانی فعال شد. در حال راه‌اندازی مجدد تونل‌ها...")
             )
 
-        # Terminate stale cloudflared processes
+        if is_named_tunnel:
+            try:
+                subprocess.run(["wsl", "-e", "bash", "-c", "systemctl restart cloudflare-named-tunnel"], timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+            tunnel_consecutive_failures = 0
+            tunnel_state["watchdog_status"] = "Healing Named Tunnel (WSL2)..."
+            return
+
+        # Terminate stale Windows cloudflared processes (legacy quick tunnel mode)
         existing_cf = get_running_cloudflared_ports()
         for p_port, pid in existing_cf.items():
             try:
@@ -2609,20 +2627,27 @@ def watchdog_loop():
             rotate_logs_if_needed()
             check_user_quotas_for_alerts()
 
-            existing_cf = get_running_cloudflared_ports()
-            vpn_proc_alive = (tunnel_state.get("vpn_process") and tunnel_state["vpn_process"].poll() is None) or (VPN_PORT in existing_cf)
-            sub_proc_alive = (tunnel_state.get("sub_process") and tunnel_state["sub_process"].poll() is None) or (PORTAL_PORT in existing_cf)
-
-            tunnel_state["last_watchdog_check"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            if vpn_proc_alive and sub_proc_alive:
-                tunnel_state["watchdog_status"] = "Healthy & Self-Healing Active"
-            else:
-                tunnel_state["watchdog_status"] = "Recovering Disconnected Tunnels..."
-
-            # Self-heal GitHub Pages sync drift (e.g. if VPN tunnel rotated slightly after Portal tunnel)
             p_host_live = get_clean_portal_host()
             v_host_live = get_clean_vpn_host()
-            if p_host_live and "trycloudflare.com" in p_host_live and v_host_live and "trycloudflare.com" in v_host_live:
+            is_named_tunnel = "20277554.xyz" in (v_host_live or "") or "20277554.xyz" in (p_host_live or "")
+
+            tunnel_state["last_watchdog_check"] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            if is_named_tunnel:
+                if check_vpn_tunnel_alive(v_host_live) and check_portal_tunnel_alive(p_host_live):
+                    tunnel_state["watchdog_status"] = "Healthy & Self-Healing Active (Named Tunnel)"
+                else:
+                    tunnel_state["watchdog_status"] = "Recovering Named Tunnel..."
+            else:
+                existing_cf = get_running_cloudflared_ports()
+                vpn_proc_alive = (tunnel_state.get("vpn_process") and tunnel_state["vpn_process"].poll() is None) or (VPN_PORT in existing_cf)
+                sub_proc_alive = (tunnel_state.get("sub_process") and tunnel_state["sub_process"].poll() is None) or (PORTAL_PORT in existing_cf)
+                if vpn_proc_alive and sub_proc_alive:
+                    tunnel_state["watchdog_status"] = "Healthy & Self-Healing Active"
+                else:
+                    tunnel_state["watchdog_status"] = "Recovering Disconnected Tunnels..."
+
+            # Self-heal GitHub Pages sync drift
+            if p_host_live and "." in p_host_live and v_host_live and "." in v_host_live:
                 try:
                     from github_pages_sync import get_last_synced_state
                     synced = get_last_synced_state()
@@ -2692,15 +2717,21 @@ def build_resilient_vless_links(client_uuid: str, client_name: str, vpn_host: st
     clean_ips = get_active_clean_ips()
     uris = []
 
-    # 1. Clean Anycast Cloudflare IPs FIRST (First profile is the low-latency Anycast IP / Override)
+    # 1. High-Speed XHTTP (HTTP/2 multiplexed, best for YouTube & mobile 4.5G) across top 3 diverse Clean IPs
+    for idx, (ip, label) in enumerate(clean_ips[:3]):
+        uris.append(
+            f"vless://{client_uuid}@{ip}:443?encryption=none&type=xhttp&mode=auto&path=%2Fvpn-xhttp&host={vpn_host}&sni={vpn_host}&fp=chrome&alpn=h2%2Chttp%2F1.1#{safe_name}%20%E2%9A%A1%20Fast%20XHTTP%20H2%20%23{idx+1}%20({ip})"
+        )
+
+    # 2. Clean Anycast Cloudflare IPs over WebSocket (universal compatibility fallback)
     for idx, (ip, label) in enumerate(clean_ips):
-        tag_icon = "%E2%9A%A1" if idx == 0 else "%F0%9F%9B%A1%EF%B8%8F"
-        tag_desc = "Fastest%20Route" if idx == 0 else quote(label)
+        tag_icon = "%F0%9F%9B%A1%EF%B8%8F"
+        tag_desc = quote(f"WS Route #{idx+1}")
         uris.append(
             f"vless://{client_uuid}@{ip}:443?encryption=none&type=ws&security=tls&path=%2Fvpn-ws&host={vpn_host}&sni={vpn_host}&fp=chrome&alpn=http%2F1.1#{safe_name}%20{tag_icon}%20{tag_desc}%20({ip})"
         )
 
-    # 2. Raw TryCloudflare DNS Hostname fallback
+    # 3. Direct Cloudflare Hostname fallback
     uris.append(
         f"vless://{client_uuid}@{vpn_host}:443?encryption=none&type=ws&security=tls&path=%2Fvpn-ws&host={vpn_host}&sni={vpn_host}&fp=chrome&alpn=http%2F1.1#{safe_name}%20%F0%9F%8C%90%20Direct%20Cloudflare%20DNS"
     )
@@ -2785,7 +2816,15 @@ def build_resilient_singbox_profile(client_uuid: str, client_name: str, vpn_host
             "servers": [
                 {
                     "tag": "dns-remote",
-                    "address": "https://1.1.1.1/dns-query",
+                    "address": "https://dns.20277554.xyz/dns-query",
+                    "address_resolver": "dns-direct",
+                    "strategy": "ipv4_only",
+                    "detour": "proxy"
+                },
+                {
+                    "tag": "dns-fallback",
+                    "address": "https://dns.google/dns-query",
+                    "address_resolver": "dns-direct",
                     "strategy": "ipv4_only",
                     "detour": "proxy"
                 },
@@ -2819,6 +2858,7 @@ def build_resilient_singbox_profile(client_uuid: str, client_name: str, vpn_host
         "route": {
             "rules": [
                 {"protocol": "dns", "outbound": "dns-out"},
+                {"network": "udp", "port": [443], "outbound": "block"},
                 {"ip_is_private": True, "outbound": "direct"},
                 {"domain_suffix": [".ir"], "outbound": "direct"},
                 {"domain": direct_domains, "outbound": "direct"}

@@ -353,7 +353,7 @@ def detect_active_portal_url() -> str:
             if resp.status == 200:
                 data = json.loads(resp.read().decode())
                 url = data.get("portal_url") or data.get("sub_url")
-                if url and "trycloudflare.com" in url:
+                if url and "." in url and "127.0.0.1" not in url:
                     return url.strip().rstrip("/")
     except Exception:
         pass
@@ -366,7 +366,7 @@ def detect_active_vpn_host() -> str:
             if resp.status == 200:
                 data = json.loads(resp.read().decode())
                 host = data.get("vpn_host")
-                if host and "trycloudflare.com" in host:
+                if host and "." in host and host != "127.0.0.1":
                     return host.strip()
     except Exception:
         pass
@@ -423,7 +423,7 @@ def _sync_github_pages_locked(active_portal_url: Optional[str] = None, active_vp
     if not v_host:
         v_host = detect_active_vpn_host()
 
-    if not p_url or "trycloudflare.com" not in p_url:
+    if not p_url or "." not in p_url or "127.0.0.1" in p_url:
         return {"success": False, "error": f"Invalid or missing portal URL: '{p_url}'"}
 
     if not force:
